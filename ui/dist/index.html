@@ -21,18 +21,31 @@
   <symbol id="i-folder" viewBox="0 0 16 16">
     <path d="M1.75 4.25c0-.55.45-1 1-1h3.1l1.5 1.75h5.9c.55 0 1 .45 1 1v5.75c0 .55-.45 1-1 1h-10.5c-.55 0-1-.45-1-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
   </symbol>
+  <symbol id="i-log" viewBox="0 0 16 16">
+    <path d="M2.5 4.5L6 8l-3.5 3.5M8.5 11.75h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-setup" viewBox="0 0 16 16">
+    <path d="M2 4.25h6.2M12.4 4.25H14M2 11.75h1.6M7.8 11.75H14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="10.3" cy="4.25" r="1.9" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    <circle cx="5.7" cy="11.75" r="1.9" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  </symbol>
+  <symbol id="i-funnel" viewBox="0 0 16 16">
+    <path d="M2.25 3.25h11.5L9.5 8.4v4.1l-3-1.35V8.4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  </symbol>
 </svg>
 
 <header class="topbar">
   <div class="brand">
     <svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg>
-    <span class="brand-name">Frag<span class="brand-cut">Cut</span></span>
+    <span class="brand-name">FragCut</span>
   </div>
   <div class="topbar-spacer"></div>
   <button class="tb-btn update" id="updateBtn" type="button" hidden></button>
-  <button class="tb-btn" id="logBtn" type="button" title="Show the render log" data-i18n-title="topbar.logTitle" data-i18n="topbar.log">Log</button>
+  <button class="tb-btn" id="logBtn" type="button" title="Show the render log" data-i18n-title="topbar.logTitle">
+    <svg class="tb-ico" aria-hidden="true"><use href="#i-log"/></svg><span data-i18n="topbar.log">Log</span>
+  </button>
   <button class="tb-btn" id="toolsBtn" type="button" title="Tools and paths" data-i18n-title="topbar.setupTitle">
-    <span class="dot" id="toolsDot"></span><span data-i18n="topbar.setup">Setup</span>
+    <svg class="tb-ico" aria-hidden="true"><use href="#i-setup"/></svg><span data-i18n="topbar.setup">Setup</span><span class="dot" id="toolsDot"></span>
   </button>
 </header>
 
@@ -46,8 +59,8 @@
         <h1 data-i18n="empty.title">Drop a CS2 demo here</h1>
         <p class="dz-text" data-i18n="empty.text">FragCut reads the match, lists every kill and multi-kill, and renders only the highlights you pick.</p>
         <div class="dz-actions">
-          <button class="btn primary" id="browseBtn" type="button" data-i18n="empty.browse">Browse for a demo…</button>
-          <button class="btn ghost" id="reopenBtn" type="button" hidden></button>
+          <button class="btn primary lg" id="browseBtn" type="button" data-i18n="empty.browse">Browse for a demo…</button>
+          <button class="btn ghost lg" id="reopenBtn" type="button" hidden></button>
         </div>
         <p class="hint mono" id="replaysHint" hidden></p>
       </div>
@@ -81,53 +94,70 @@
 
     <!-- ================= highlight picker ================= -->
     <div class="view picker-view" id="viewPicker" hidden>
-      <div class="match-strip">
-        <div class="match-map">
-          <div class="map-name" id="matchMap">—</div>
-          <div class="map-id mono" id="matchMapId"></div>
+      <div class="match-band">
+        <div class="match-main">
+          <div class="match-map">
+            <div class="map-name" id="matchMap">—</div>
+            <div class="map-id mono" id="matchMapId"></div>
+          </div>
+          <div class="match-score" id="matchScore" hidden>
+            <span class="score-side ct">CT</span>
+            <span class="score-num" id="scoreCt">0</span>
+            <span class="score-dash">–</span>
+            <span class="score-num" id="scoreT">0</span>
+            <span class="score-side t">T</span>
+          </div>
+          <div class="match-meta" id="matchMeta"></div>
+          <div class="match-spacer"></div>
+          <button class="btn ghost sm" id="changeDemoBtn" type="button" data-i18n="picker.changeDemo">Change demo…</button>
         </div>
-        <div class="match-score" id="matchScore" hidden>
-          <span class="score-side ct">CT</span>
-          <span class="score-num" id="scoreCt">0</span>
-          <span class="score-dash">–</span>
-          <span class="score-num" id="scoreT">0</span>
-          <span class="score-side t">T</span>
-        </div>
-        <div class="match-meta" id="matchMeta"></div>
-        <div class="match-spacer"></div>
-        <button class="btn ghost sm" id="changeDemoBtn" type="button" data-i18n="picker.changeDemo">Change demo…</button>
+        <div class="round-tape" id="roundTape" role="group" aria-label="Round timeline" data-i18n-aria="tape.aria" hidden></div>
       </div>
 
-      <div class="picker-bar">
-        <div class="search-wrap">
-          <svg class="search-ico" aria-hidden="true"><use href="#i-search"/></svg>
-          <input id="search" class="input" type="search" placeholder="Search player, weapon, round, tag" data-i18n-placeholder="picker.searchPlaceholder" title="Press / to jump here, Esc to clear" data-i18n-title="picker.searchTitle" autocomplete="off" spellcheck="false" aria-label="Search highlights" data-i18n-aria="picker.searchAria">
-          <button class="search-clear" id="searchClear" type="button" title="Clear search (Esc)" data-i18n-title="picker.clearSearchTitle" aria-label="Clear search" data-i18n-aria="picker.clearSearchAria" hidden>×</button>
+      <div class="picker-body">
+        <div class="picker-bar">
+          <div class="search-wrap">
+            <svg class="search-ico" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="search" class="input" type="search" placeholder="Search player, weapon, round, tag" data-i18n-placeholder="picker.searchPlaceholder" title="Press / to jump here, Esc to clear" data-i18n-title="picker.searchTitle" autocomplete="off" spellcheck="false" aria-label="Search highlights" data-i18n-aria="picker.searchAria">
+            <kbd class="search-kbd" aria-hidden="true">/</kbd>
+            <button class="search-clear" id="searchClear" type="button" title="Clear search (Esc)" data-i18n-title="picker.clearSearchTitle" aria-label="Clear search" data-i18n-aria="picker.clearSearchAria" hidden>×</button>
+          </div>
+          <select id="playerFilter" class="select" title="Filter by player" data-i18n-title="picker.playerFilterTitle" aria-label="Filter by player" data-i18n-aria="picker.playerFilterTitle"></select>
+          <div class="seg" id="sortSeg" role="group" aria-label="Sort highlights" data-i18n-aria="picker.sortAria">
+            <button type="button" data-sort="score" class="on" data-i18n="sort.best">Best first</button>
+            <button type="button" data-sort="timeline" data-i18n="sort.timeline">Timeline</button>
+          </div>
+          <div class="bar-spacer"></div>
+          <button class="btn ghost sm" id="detectBtn" type="button" title="How kills are grouped into highlights" data-i18n-title="picker.detectTitle">
+            <svg class="btn-ico" aria-hidden="true"><use href="#i-funnel"/></svg><span data-i18n="picker.detect">Detection…</span>
+          </button>
         </div>
-        <select id="playerFilter" class="select" title="Filter by player" data-i18n-title="picker.playerFilterTitle" aria-label="Filter by player" data-i18n-aria="picker.playerFilterTitle"></select>
-        <div class="seg" id="sortSeg" role="group" aria-label="Sort highlights" data-i18n-aria="picker.sortAria">
-          <button type="button" data-sort="score" class="on" data-i18n="sort.best">Best first</button>
-          <button type="button" data-sort="timeline" data-i18n="sort.timeline">Timeline</button>
+
+        <div class="quick-row">
+          <span class="eyebrow" data-i18n="quick.label">Quick pick</span>
+          <button class="chip-btn" data-qp="5" type="button" data-i18n="quick.top5">Top 5</button>
+          <button class="chip-btn" data-qp="10" type="button" data-i18n="quick.top10">Top 10</button>
+          <button class="chip-btn" data-qp="20" type="button" data-i18n="quick.top20">Top 20</button>
+          <span class="vr" aria-hidden="true"></span>
+          <button class="chip-btn" data-qp="all" type="button" data-i18n="quick.all">All shown</button>
+          <button class="chip-btn" data-qp="none" type="button" data-i18n="quick.none">Clear</button>
+          <div class="quick-spacer"></div>
+          <span class="player-stats" id="playerStats" hidden></span>
+          <span class="shown-count" id="shownCount"></span>
         </div>
-        <div class="bar-spacer"></div>
-        <button class="btn ghost sm" id="detectBtn" type="button" title="How kills are grouped into highlights" data-i18n-title="picker.detectTitle" data-i18n="picker.detect">Detection…</button>
-      </div>
 
-      <div class="quick-row">
-        <span class="eyebrow" data-i18n="quick.label">Quick pick</span>
-        <button class="chip-btn" data-qp="5" type="button" data-i18n="quick.top5">Top 5</button>
-        <button class="chip-btn" data-qp="10" type="button" data-i18n="quick.top10">Top 10</button>
-        <button class="chip-btn" data-qp="20" type="button" data-i18n="quick.top20">Top 20</button>
-        <span class="vr" aria-hidden="true"></span>
-        <button class="chip-btn" data-qp="all" type="button" data-i18n="quick.all">All shown</button>
-        <button class="chip-btn" data-qp="none" type="button" data-i18n="quick.none">Clear</button>
-        <div class="quick-spacer"></div>
-        <span class="player-stats" id="playerStats" hidden></span>
-        <span class="shown-count" id="shownCount"></span>
-      </div>
+        <div class="list-head" id="listHead" hidden>
+          <span></span>
+          <span></span>
+          <span data-i18n="list.col.highlight">Highlight</span>
+          <span data-i18n="list.col.when">Round / clock</span>
+          <span data-i18n="list.col.length">Length</span>
+          <span></span>
+        </div>
 
-      <div class="clip-list" id="clipList" role="group" aria-label="Highlights" data-i18n-aria="picker.listAria"></div>
-      <div class="list-empty" id="listEmpty" hidden></div>
+        <div class="clip-list" id="clipList" role="group" aria-label="Highlights" data-i18n-aria="picker.listAria"></div>
+        <div class="list-empty" id="listEmpty" hidden></div>
+      </div>
     </div>
 
   </section>
@@ -185,16 +215,18 @@
           </div>
         </div>
 
-        <label class="toggle">
-          <input type="checkbox" id="optAudio" checked>
-          <span class="toggle-track"><span class="toggle-thumb"></span></span>
-          <span class="toggle-text" data-i18n="side.audio">Game audio</span>
-        </label>
-        <label class="toggle">
-          <input type="checkbox" id="optTrueView" checked>
-          <span class="toggle-track"><span class="toggle-thumb"></span></span>
-          <span class="toggle-text">TrueView<span class="toggle-sub" data-i18n="side.trueViewSub">Record the player's real aim instead of the spectator camera</span></span>
-        </label>
+        <div class="toggles">
+          <label class="toggle">
+            <input type="checkbox" id="optAudio" checked>
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            <span class="toggle-text" data-i18n="side.audio">Game audio</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="optTrueView" checked>
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            <span class="toggle-text">TrueView<span class="toggle-sub" data-i18n="side.trueViewSub">Record the player's real aim instead of the spectator camera</span></span>
+          </label>
+        </div>
         </fieldset>
       </section>
 
@@ -215,7 +247,7 @@
         <div class="progress-queue" id="progQueue" hidden></div>
         <div class="progress-head">
           <span id="progTitle">Starting…</span>
-          <span class="mono" id="progPct"></span>
+          <span id="progPct"></span>
         </div>
         <div class="bar" id="progBarWrap"><span id="progBar"></span></div>
         <div class="progress-sub" id="progSub"></div>
@@ -301,46 +333,48 @@
     </div>
     <p class="dlg-desc" data-i18n="setup.desc">FragCut drives these tools. They are found automatically; override a path only if something is missing or you keep it elsewhere.</p>
 
-    <div class="tool-row">
-      <label for="t_node">Node.js <span class="tool-tag">node.exe</span></label>
-      <div class="path-row">
-        <input id="t_node" class="input mono" type="text" spellcheck="false" data-tool="node">
-        <button type="button" class="btn ghost sm" data-pick="node" data-i18n="setup.browse">Browse…</button>
+    <div class="tool-list">
+      <div class="tool-row">
+        <label for="t_node">Node.js <span class="tool-tag">node.exe</span></label>
+        <div class="path-row">
+          <input id="t_node" class="input mono" type="text" spellcheck="false" data-tool="node">
+          <button type="button" class="btn ghost sm" data-pick="node" data-i18n="setup.browse">Browse…</button>
+        </div>
       </div>
-    </div>
-    <div class="tool-row">
-      <label for="t_core"><span data-i18n="setup.planner">Planner</span> <span class="tool-tag">fragcut-core.exe</span></label>
-      <div class="path-row">
-        <input id="t_core" class="input mono" type="text" spellcheck="false" data-tool="core">
-        <button type="button" class="btn ghost sm" data-pick="core" data-i18n="setup.browse">Browse…</button>
+      <div class="tool-row">
+        <label for="t_core"><span data-i18n="setup.planner">Planner</span> <span class="tool-tag">fragcut-core.exe</span></label>
+        <div class="path-row">
+          <input id="t_core" class="input mono" type="text" spellcheck="false" data-tool="core">
+          <button type="button" class="btn ghost sm" data-pick="core" data-i18n="setup.browse">Browse…</button>
+        </div>
       </div>
-    </div>
-    <div class="tool-row">
-      <label for="t_renderScript"><span data-i18n="setup.renderScript">Render script</span> <span class="tool-tag">render.mjs</span></label>
-      <div class="path-row">
-        <input id="t_renderScript" class="input mono" type="text" spellcheck="false" data-tool="renderScript">
-        <button type="button" class="btn ghost sm" data-pick="renderScript" data-i18n="setup.browse">Browse…</button>
+      <div class="tool-row">
+        <label for="t_renderScript"><span data-i18n="setup.renderScript">Render script</span> <span class="tool-tag">render.mjs</span></label>
+        <div class="path-row">
+          <input id="t_renderScript" class="input mono" type="text" spellcheck="false" data-tool="renderScript">
+          <button type="button" class="btn ghost sm" data-pick="renderScript" data-i18n="setup.browse">Browse…</button>
+        </div>
       </div>
-    </div>
-    <div class="tool-row">
-      <label for="t_hlae">HLAE <span class="tool-tag">HLAE.exe</span></label>
-      <div class="path-row">
-        <input id="t_hlae" class="input mono" type="text" spellcheck="false" data-tool="hlae">
-        <button type="button" class="btn ghost sm" data-pick="hlae" data-i18n="setup.browse">Browse…</button>
+      <div class="tool-row">
+        <label for="t_hlae">HLAE <span class="tool-tag">HLAE.exe</span></label>
+        <div class="path-row">
+          <input id="t_hlae" class="input mono" type="text" spellcheck="false" data-tool="hlae">
+          <button type="button" class="btn ghost sm" data-pick="hlae" data-i18n="setup.browse">Browse…</button>
+        </div>
       </div>
-    </div>
-    <div class="tool-row">
-      <label for="t_cs2">Counter-Strike 2 <span class="tool-tag">cs2.exe</span></label>
-      <div class="path-row">
-        <input id="t_cs2" class="input mono" type="text" spellcheck="false" data-tool="cs2">
-        <button type="button" class="btn ghost sm" data-pick="cs2" data-i18n="setup.browse">Browse…</button>
+      <div class="tool-row">
+        <label for="t_cs2">Counter-Strike 2 <span class="tool-tag">cs2.exe</span></label>
+        <div class="path-row">
+          <input id="t_cs2" class="input mono" type="text" spellcheck="false" data-tool="cs2">
+          <button type="button" class="btn ghost sm" data-pick="cs2" data-i18n="setup.browse">Browse…</button>
+        </div>
       </div>
-    </div>
-    <div class="tool-row">
-      <label for="t_ffmpeg">FFmpeg <span class="tool-tag">ffmpeg.exe</span></label>
-      <div class="path-row">
-        <input id="t_ffmpeg" class="input mono" type="text" spellcheck="false" data-tool="ffmpeg">
-        <button type="button" class="btn ghost sm" data-pick="ffmpeg" data-i18n="setup.browse">Browse…</button>
+      <div class="tool-row">
+        <label for="t_ffmpeg">FFmpeg <span class="tool-tag">ffmpeg.exe</span></label>
+        <div class="path-row">
+          <input id="t_ffmpeg" class="input mono" type="text" spellcheck="false" data-tool="ffmpeg">
+          <button type="button" class="btn ghost sm" data-pick="ffmpeg" data-i18n="setup.browse">Browse…</button>
+        </div>
       </div>
     </div>
 
@@ -393,16 +427,18 @@
     </div>
     <p class="hint" data-i18n="detect.hint">A highlight is one player's kills in one round, so it matches the match stats (2K, 3K, 4K, ACE). When two kills are far apart, the pause between them is cut out: the video plays the post-roll after one kill, then jumps straight to the pre-roll before the next. Skip pauses over is the longest dead time that is kept in (0 keeps the whole round continuous).</p>
 
-    <label class="toggle">
-      <input type="checkbox" id="d_deaths">
-      <span class="toggle-track"><span class="toggle-thumb"></span></span>
-      <span class="toggle-text"><span data-i18n="detect.deaths">Include deaths</span><span class="toggle-sub" data-i18n="detect.deathsSub">Add a victim-POV highlight for every death</span></span>
-    </label>
-    <label class="toggle">
-      <input type="checkbox" id="d_tk">
-      <span class="toggle-track"><span class="toggle-thumb"></span></span>
-      <span class="toggle-text" data-i18n="detect.teamkills">Include team kills</span>
-    </label>
+    <div class="toggles">
+      <label class="toggle">
+        <input type="checkbox" id="d_deaths">
+        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+        <span class="toggle-text"><span data-i18n="detect.deaths">Include deaths</span><span class="toggle-sub" data-i18n="detect.deathsSub">Add a victim-POV highlight for every death</span></span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="d_tk">
+        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+        <span class="toggle-text" data-i18n="detect.teamkills">Include team kills</span>
+      </label>
+    </div>
 
     <div class="dlg-foot">
       <button type="button" class="btn ghost" id="detectReset" data-i18n="detect.reset">Reset defaults</button>

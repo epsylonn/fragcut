@@ -210,6 +210,15 @@ window.FRAGCUT_I18N = {
     'list.count.few': '{n} highlights',
     'list.count.many': '{n} highlights',
     'list.showing': 'Showing {shown} of {all}',
+    'list.col.highlight': 'Highlight',
+    'list.col.when': 'Round / clock',
+    'list.col.length': 'Length',
+
+    'tape.aria': 'Round timeline',
+    'tape.count.one': '{n} highlight',
+    'tape.count.few': '{n} highlights',
+    'tape.count.many': '{n} highlights',
+    'tape.none': 'no highlights',
 
     'emptyList.noKills': 'No kills were found in this demo.',
     'emptyList.other.one': 'No highlights for {player} match “{q}”. {n} highlight matches other players.',
@@ -513,6 +522,15 @@ window.FRAGCUT_I18N = {
     'list.count.few': '{n} хайлайта',
     'list.count.many': '{n} хайлайтов',
     'list.showing': 'Показано {shown} из {all}',
+    'list.col.highlight': 'Хайлайт',
+    'list.col.when': 'Раунд / время',
+    'list.col.length': 'Длина',
+
+    'tape.aria': 'Лента раундов',
+    'tape.count.one': '{n} хайлайт',
+    'tape.count.few': '{n} хайлайта',
+    'tape.count.many': '{n} хайлайтов',
+    'tape.none': 'нет хайлайтов',
 
     'emptyList.noKills': 'В этом демо не найдено убийств.',
     'emptyList.other.one': 'У {player} нет хайлайтов по запросу «{q}». {n} хайлайт есть у других игроков.',

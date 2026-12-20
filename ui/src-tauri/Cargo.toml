@@ -1,6 +1,6 @@
 [package]
 name = "fragcut"
-version = "0.4.1"
+version = "0.5.0"
 description = "FragCut desktop UI (Tauri)"
 license = "MIT"
 edition = "2021"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-12-20
+
+- Redesigned UI: score-bug match header with a round timeline (click a round to filter to it), flat highlight list with clearer tags and jump-cut marks, retuned colours and type.
+- Setup and Detection dialogs keep their buttons visible in small windows.
+- The queue scrolls into view when a job is added; the result card no longer competes with Render for the accent colour.
+
 ## 0.4.1 - 2026-12-20
 
 - Release zips are built and uploaded by GitHub Actions on tag push (`.github/workflows/release.yml`), with the SHA-256 in the release notes.

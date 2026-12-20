@@ -734,6 +734,53 @@
     if (p.durationSeconds) add(formatClock(p.durationSeconds));
     if (p.matchDate) add(p.matchDate);
     add(p.demoName || basename(p.demoPath || ''), 'demo-file');
+    renderRoundTape();
+  }
+
+  // One segment per round; rounds with highlights light up, clicking a round
+  // filters the list to it (clicking the active round clears the filter).
+  function activeRoundFilter() {
+    var m = /^r(\d+)$/i.exec(String(state.filter.q || '').trim());
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  function renderRoundTape() {
+    var tape = $('roundTape');
+    if (!tape) return;
+    tape.textContent = '';
+    var p = state.plan;
+    var rounds = p ? (Number(p.rounds) || 0) : 0;
+    if (rounds < 1 || rounds > 60) { tape.hidden = true; return; }
+    var counts = {};
+    (state.highlights || []).forEach(function (h) {
+      if (h.roundNumber) counts[h.roundNumber] = (counts[h.roundNumber] || 0) + 1;
+    });
+    var frag = document.createDocumentFragment();
+    for (var r = 1; r <= rounds; r++) {
+      var n = counts[r] || 0;
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tape-seg' + (n ? ' has' : '');
+      b.setAttribute('data-round', String(r));
+      b.setAttribute('aria-pressed', 'false');
+      b.title = t('tooltip.round', { n: r }) + ': ' + (n ? tn(n, 'tape.count') : t('tape.none'));
+      b.setAttribute('aria-label', b.title);
+      frag.appendChild(b);
+    }
+    tape.appendChild(frag);
+    tape.hidden = false;
+    syncTape();
+  }
+
+  function syncTape() {
+    var tape = $('roundTape');
+    if (!tape || tape.hidden) return;
+    var active = activeRoundFilter();
+    tape.querySelectorAll('.tape-seg').forEach(function (b) {
+      var on = parseInt(b.getAttribute('data-round'), 10) === active;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   }
 
   function renderPlayerFilter() {
@@ -777,13 +824,20 @@
       else if (k === 2) c.k2++;
       else if (k === 1) c.k1++;
     });
-    var parts = [];
-    if (c.ace) parts.push('ACE ×' + c.ace);
-    if (c.k4) parts.push('4K ×' + c.k4);
-    if (c.k3) parts.push('3K ×' + c.k3);
-    if (c.k2) parts.push('2K ×' + c.k2);
-    if (c.k1) parts.push('1K ×' + c.k1);
-    box.textContent = parts.join(' · ');
+    var entries = [];
+    if (c.ace) entries.push(['ACE', c.ace]);
+    if (c.k4) entries.push(['4K', c.k4]);
+    if (c.k3) entries.push(['3K', c.k3]);
+    if (c.k2) entries.push(['2K', c.k2]);
+    if (c.k1) entries.push(['1K', c.k1]);
+    var parts = entries.map(function (e) { return e[0] + ' ×' + e[1]; });
+    box.textContent = '';
+    entries.forEach(function (e) {
+      var st = el('span', 'stat' + (e[0] === 'ACE' ? ' ace' : ''));
+      st.appendChild(el('span', 'stat-n', e[0]));
+      st.appendChild(el('span', 'stat-x', '×' + e[1]));
+      box.appendChild(st);
+    });
     box.title = t('stats.title', {
       who: player + (state.myName && player === state.myName ? t('picker.youParen') : ''),
       parts: parts.length ? parts.join(', ') : t('stats.noKills'),
@@ -1004,17 +1058,17 @@
     }
 
     var tags = el('span', 'tags');
-    if (killCount >= 2) tags.appendChild(el('span', 'tag mk', killCount >= 5 ? 'ACE' : killCount + 'K'));
-    if (flags.op) tags.appendChild(el('span', 'tag', t('tag.opening')));
-    if (flags.tr) tags.appendChild(el('span', 'tag', t('tag.trade')));
+    if (killCount >= 2) tags.appendChild(el('span', 'tag mk' + (killCount >= 5 ? ' ace' : ''), killCount >= 5 ? 'ACE' : killCount + 'K'));
+    if (flags.op) tags.appendChild(el('span', 'tag op', t('tag.opening')));
+    if (flags.tr) tags.appendChild(el('span', 'tag tr', t('tag.trade')));
     if (killCount > 0 && deathCount > 0) tags.appendChild(el('span', 'tag mix', t('tag.killDeath')));
     else if (killCount === 0 && deathCount > 0) tags.appendChild(el('span', 'tag death', t('tag.death')));
     if (flags.hs) tags.appendChild(el('span', 'tag hs', 'HS'));
-    if (flags.ns) tags.appendChild(el('span', 'tag', t('tag.noscope')));
-    if (flags.wb) tags.appendChild(el('span', 'tag', t('tag.wallbang')));
-    if (flags.sm) tags.appendChild(el('span', 'tag', t('tag.smoke')));
-    if (flags.bl) tags.appendChild(el('span', 'tag', t('tag.blind')));
-    if (flags.air) tags.appendChild(el('span', 'tag', t('tag.air')));
+    if (flags.ns) tags.appendChild(el('span', 'tag ns', t('tag.noscope')));
+    if (flags.wb) tags.appendChild(el('span', 'tag wb', t('tag.wallbang')));
+    if (flags.sm) tags.appendChild(el('span', 'tag sm', t('tag.smoke')));
+    if (flags.bl) tags.appendChild(el('span', 'tag bl', t('tag.blind')));
+    if (flags.air) tags.appendChild(el('span', 'tag air', t('tag.air')));
     line1.appendChild(tags);
     main.appendChild(line1);
 
@@ -1063,17 +1117,19 @@
     row.appendChild(main);
 
     var tr = tickRate(plan);
-    var meta = el('span', 'clip-meta');
     var when = (h.roundNumber ? 'R' + String(h.roundNumber).padStart(2, '0') + ' · ' : '') + formatClock((h.focusTick || h.startTick || 0) / tr);
-    meta.appendChild(el('span', 'clip-when', when));
+    row.appendChild(el('span', 'clip-when', when));
     var trim = getTrim(h);
     var trimmed = trim.start > 0 || trim.end > 0;
-    meta.appendChild(el('span', 'clip-dur' + (trimmed ? ' trimmed' : ''), shortSec(effectiveTicks(h) / tr)));
+    var len = el('span', 'clip-len');
+    len.appendChild(el('span', 'clip-dur' + (trimmed ? ' trimmed' : ''), shortSec(effectiveTicks(h) / tr)));
     if (h.cuts > 0) {
       var cutEl = el('span', 'clip-cut', tn(h.cuts, 'row.jumpCuts'));
       cutEl.title = t('row.skipped', { span: formatSpan(h.skippedTicks / tr) });
-      meta.appendChild(cutEl);
+      len.appendChild(cutEl);
     }
+    row.appendChild(len);
+    var act = el('span', 'clip-act');
     var trimBtn = el('button', 'trim-btn' + (trimmed ? ' on' : '') + (state.trimOpen === h.id ? ' open' : ''), t('trim.btn'));
     trimBtn.type = 'button';
     trimBtn.title = t('trim.btnTitle');
@@ -1083,8 +1139,8 @@
       ev.stopPropagation();
       toggleTrimPanel(h.id);
     });
-    meta.appendChild(trimBtn);
-    row.appendChild(meta);
+    act.appendChild(trimBtn);
+    row.appendChild(act);
 
     if (state.trimOpen === h.id) row.appendChild(buildTrimPanel(h, plan));
 
@@ -1105,6 +1161,9 @@
       b.disabled = shown.length === 0 && b.getAttribute('data-qp') !== 'none';
     });
     listEl.scrollTop = 0;
+    var headEl = $('listHead');
+    if (headEl) headEl.hidden = shown.length === 0;
+    syncTape();
     if (shown.length === 0) {
       emptyEl.hidden = false;
       emptyEl.textContent = '';
@@ -1652,6 +1711,7 @@
   function renderQueueSection() {
     var sec = $('queueSection');
     if (!sec) return;
+    var grew = state.queue.length > (renderQueueSection.lastLen || 0);
     sec.hidden = state.queue.length === 0 && !state.queueActive;
     var list = $('queueList');
     var sig = queueSig();
@@ -1672,7 +1732,9 @@
         parts.push(tn(j.count, 'queue.hlCount'));
         parts.push(shortSec(j.seconds));
         parts.push(j.width + '×' + j.height);
-        info.appendChild(el('div', 'queue-meta mono', parts.join(' · ')));
+        var qmeta = el('div', 'queue-meta');
+        parts.forEach(function (part) { qmeta.appendChild(el('span', '', part)); });
+        info.appendChild(qmeta);
         item.appendChild(info);
         var x = el('button', 'queue-x', '×');
         x.type = 'button';
@@ -1688,6 +1750,12 @@
     run.textContent = t('queue.run', { n: state.queue.length });
     run.disabled = !!state.running || state.analyzing || state.starting || state.queueActive || state.queue.length === 0 || !!toolsMissing().length;
     $('queueClear').disabled = !!state.running || state.queueActive || state.queue.length === 0;
+    // A newly added job sits below the Output settings; bring it (and the
+    // Run button under it) into view instead of leaving it below the fold.
+    if (grew && !sec.hidden && !state.running) {
+      try { sec.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+    }
+    renderQueueSection.lastLen = state.queue.length;
   }
 
   async function addToQueue() {
@@ -2195,6 +2263,12 @@
       btn.addEventListener('click', function () { quickPick(btn.getAttribute('data-qp')); });
     });
     $('clipList').addEventListener('change', onClipToggle);
+    $('roundTape').addEventListener('click', function (ev) {
+      var b = ev.target.closest('.tape-seg[data-round]');
+      if (!b) return;
+      var r = b.getAttribute('data-round');
+      setSearch(activeRoundFilter() === parseInt(r, 10) ? '' : 'r' + r);
+    });
 
     $('outPath').addEventListener('input', function () {
       var v = $('outPath').value;
