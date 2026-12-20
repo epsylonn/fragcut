@@ -42,3 +42,7 @@ jobs:
       - name: UI - build
         working-directory: ui/src-tauri
         run: cargo build --release
+
+      - name: UI - unit tests
+        working-directory: ui/src-tauri
+        run: cargo test --release
