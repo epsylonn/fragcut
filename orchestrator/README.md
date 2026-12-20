@@ -319,7 +319,10 @@ FFmpeg essentials; SHA-256 checked) into `tools/` (git-ignored).
 [--node <exe>] [--ffmpeg <exe>]` then assembles the standalone product in `dist/fragcut/`
 (UI exe, core exe, orchestrator scripts, bundled `runtime/node.exe`, upstream HLAE under
 `tools/hlae/`, FFmpeg under `tools/ffmpeg/`, `README.txt`, `THIRD-PARTY-NOTICES.txt`), and with
-`--zip` also `dist/fragcut-0.3.0-win64.zip`. The UI finds the bundled tools relative to its own
+`--zip` also `dist/fragcut-0.4.0-win64.zip`. When a signing certificate is configured
+(`FRAGCUT_SIGN_PFX` + `FRAGCUT_SIGN_PFX_PASSWORD`, or `FRAGCUT_SIGN_THUMBPRINT`) the build also
+signs `fragcut.exe` and `core/fragcut-core.exe` with `signtool.exe`; without one the build is
+unsigned and says `code signing: skipped`. The UI finds the bundled tools relative to its own
 exe, so the folder can be moved or unzipped anywhere; only Steam + CS2 stay external.
 
 ## Licenses

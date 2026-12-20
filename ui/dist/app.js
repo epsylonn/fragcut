@@ -9,9 +9,50 @@
   function $(id) { return document.getElementById(id); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
+  // ------------------------------------------------------------------ i18n
+
+  var I18N = window.FRAGCUT_I18N || { en: {}, ru: {} };
+  var lang = 'en';
+
+  // Russian plural category: 1 -> one, 2..4 -> few, 0/5+ -> many.
+  function ruForm(n) {
+    var a = Math.abs(n) % 100;
+    var b = a % 10;
+    if (a > 10 && a < 20) return 'many';
+    if (b > 1 && b < 5) return 'few';
+    if (b === 1) return 'one';
+    return 'many';
+  }
+
+  function t(key, vars) {
+    var dict = I18N[lang] || I18N.en;
+    var s = dict[key];
+    if (s === undefined) s = I18N.en[key];
+    if (s === undefined) return key;
+    if (vars) {
+      s = s.replace(/\{(\w+)\}/g, function (m, k) {
+        return vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m;
+      });
+    }
+    return s;
+  }
+
+  // Plural-aware lookup: keys "<base>.one", "<base>.few", "<base>.many".
+  function tn(n, key, vars) {
+    var form = lang === 'ru' ? ruForm(n) : (n === 1 ? 'one' : 'many');
+    var v = {};
+    if (vars) Object.keys(vars).forEach(function (k) { v[k] = vars[k]; });
+    v.n = n;
+    return t(key + '.' + form, v);
+  }
+
+  function toolLabel(id) { return t('tool.' + id); }
+  function secUnit() { return lang === 'ru' ? ' с' : ' s'; }
+  // Compact duration as shown in the highlight rows ("18.3s" / "18.3 с").
+  function shortSec(v) { return v.toFixed(1) + (lang === 'ru' ? ' с' : 's'); }
+
   var STORE_KEY = 'fragcut-ui/v2';
   var TOOL_IDS = ['node', 'core', 'renderScript', 'hlae', 'cs2', 'ffmpeg'];
-  var TOOL_LABELS = { node: 'Node.js', core: 'Planner', renderScript: 'Render script', hlae: 'HLAE', cs2: 'CS2', ffmpeg: 'FFmpeg' };
   var TOOL_FILES = { node: 'node.exe', core: 'fragcut-core.exe', renderScript: 'render.mjs', hlae: 'HLAE.exe', cs2: 'cs2.exe', ffmpeg: 'ffmpeg.exe' };
   var DEFAULT_DETECT = { preSeconds: 2, postSeconds: 2.5, skipGapSeconds: 1.5, includeDeaths: false, includeTeamkills: false };
   var DEFAULT_RENDER = { outPath: '', outCustom: false, autoOut: '', width: 1920, height: 1080, fps: 60, order: 'timeline', audio: true, trueView: true };
@@ -24,6 +65,7 @@
     render: clone(DEFAULT_RENDER),
     sort: 'score',
     lastDemo: '',
+    lang: '',              // '' = follow the system language, or 'en' / 'ru'
   };
 
   var state = {
@@ -40,7 +82,15 @@
     analyzeSeq: 0,
     prog: null,
     lastOut: '',
+    lastResult: null,      // { kind:'ok'|'err', ... } raw data of the last render result
     lastErrLine: '',
+    trims: {},             // highlight id -> { start, end } ticks cut from the start / end
+    trimOpen: '',          // highlight id whose trim panel is expanded
+    queue: [],             // queued render jobs (in memory)
+    queueActive: false,    // rendering a queue: continue with the next job after each success
+    queueDone: 0,          // jobs of the active queue finished so far
+    queueRunning: null,    // { i, n } of the job that is running now
+    update: { status: 'idle', info: null, error: '', version: '' },
   };
 
   // ------------------------------------------------------------------ small helpers
@@ -99,10 +149,10 @@
   function confirmDialog(opts) {
     return new Promise(function (resolve) {
       var dlg = $('confirmDialog');
-      $('confirmTitle').textContent = opts.title || 'Are you sure?';
+      $('confirmTitle').textContent = opts.title || t('confirm.title');
       $('confirmText').textContent = opts.text || '';
-      $('confirmOk').textContent = opts.ok || 'OK';
-      $('confirmCancel').textContent = opts.cancel || 'Cancel';
+      $('confirmOk').textContent = opts.ok || t('confirm.ok');
+      $('confirmCancel').textContent = opts.cancel || t('confirm.cancel');
       $('confirmOk').className = 'btn ' + (opts.danger ? 'danger-outline' : 'primary');
       function onClose() {
         dlg.removeEventListener('close', onClose);
@@ -131,14 +181,14 @@
     return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
   }
   function formatSpan(sec) {
-    if (sec < 60) return sec.toFixed(1) + ' s';
+    if (sec < 60) return sec.toFixed(1) + secUnit();
     return formatClock(sec);
   }
   function tickRate(plan) {
     return plan && plan.tickRate > 0 ? plan.tickRate : 64;
   }
   function mapLabel(name) {
-    if (!name) return 'Unknown map';
+    if (!name) return t('map.unknown');
     var s = String(name).replace(/^(de|cs|awp|dz|gd|hb|ar|aim)_/i, '');
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
@@ -183,6 +233,7 @@
       }
       if (d.sort === 'score' || d.sort === 'timeline') settings.sort = d.sort;
       if (typeof d.lastDemo === 'string') settings.lastDemo = d.lastDemo;
+      if (d.lang === '' || d.lang === 'en' || d.lang === 'ru') settings.lang = d.lang;
     } catch (e) { /* ignore corrupt settings */ }
   }
 
@@ -229,14 +280,14 @@
 
   function updateToolsUi() {
     var missing = toolsMissing();
-    var names = missing.map(function (id) { return TOOL_LABELS[id]; });
+    var names = missing.map(toolLabel);
     var dot = $('toolsDot');
     dot.className = 'dot ' + (missing.length ? 'warn' : 'ok');
-    $('toolsBtn').title = missing.length ? 'Missing: ' + names.join(', ') : 'All tools found';
+    $('toolsBtn').title = missing.length ? t('tools.missingTitle', { names: names.join(', ') }) : t('tools.allFound');
     var note = $('missingNote');
     if (missing.length) {
       note.hidden = false;
-      note.textContent = 'Missing ' + names.join(', ') + ' — click to open Setup.';
+      note.textContent = t('tools.missingNote', { names: names.join(', ') });
     } else {
       note.hidden = true;
     }
@@ -254,13 +305,13 @@
       return inp && inp.classList.contains('bad');
     });
     if (missing.length) {
-      st.textContent = 'Missing: ' + missing.map(function (id) { return TOOL_LABELS[id]; }).join(', ');
+      st.textContent = t('setup.statusMissing', { names: missing.map(toolLabel).join(', ') });
       st.className = 'setup-status warn';
     } else if (bad.length) {
-      st.textContent = 'File not found: ' + bad.map(function (id) { return TOOL_LABELS[id]; }).join(', ');
+      st.textContent = t('setup.statusBad', { names: bad.map(toolLabel).join(', ') });
       st.className = 'setup-status warn';
     } else {
-      st.textContent = 'All tools found';
+      st.textContent = t('setup.statusOk');
       st.className = 'setup-status ok';
     }
   }
@@ -276,7 +327,7 @@
       if (inp.value.trim() !== v) return;
       if (!info.file) {
         inp.classList.add('bad');
-        inp.title = info.dir ? 'This is a folder, not a file' : 'File not found';
+        inp.title = info.dir ? t('setup.folderNotFile') : t('setup.fileNotFound');
       }
       refreshSetupStatus();
     });
@@ -301,14 +352,14 @@
   function updateEmptyState() {
     var btn = $('reopenBtn');
     if (settings.lastDemo) {
-      btn.textContent = 'Reopen ' + basename(settings.lastDemo);
+      btn.textContent = t('empty.reopen', { name: basename(settings.lastDemo) });
       btn.hidden = false;
     } else {
       btn.hidden = true;
     }
     var hint = $('replaysHint');
     if (state.detected.replaysDir) {
-      hint.textContent = 'Demos are usually here: ' + state.detected.replaysDir;
+      hint.textContent = t('empty.replaysHint', { dir: state.detected.replaysDir });
       hint.hidden = false;
     } else {
       hint.hidden = true;
@@ -446,10 +497,10 @@
   }
 
   async function pickDemo() {
-    if (state.running) { toast('A render is running — cancel it before opening another demo.', 'warn'); return; }
+    if (state.running) { toast(t('toast.renderRunning'), 'warn'); return; }
     try {
       var picked = await invoke('pick_file', {
-        title: 'Select a CS2 demo',
+        title: t('dialog.pickDemo'),
         extensions: ['dem'],
         save: false,
         defaultPath: state.demoPath || state.detected.replaysDir || '',
@@ -457,7 +508,7 @@
       if (picked) openDemo(picked);
     } catch (err) {
       logLine('pick failed: ' + err, 'err');
-      toast('Could not open the file dialog: ' + err, 'err');
+      toast(t('toast.pickFailed', { err: err }), 'err');
     }
   }
 
@@ -465,7 +516,7 @@
     path = String(path || '').trim();
     if (!path) return;
     if (state.running) {
-      toast('A render is running — cancel it before opening another demo.', 'warn');
+      toast(t('toast.renderRunning'), 'warn');
       return;
     }
     await analyze(path, !!auto);
@@ -521,7 +572,7 @@
       });
       if (seq !== state.analyzeSeq) return;
       state.analyzing = false;
-      if (!plan || !Array.isArray(plan.clips)) throw new Error('unexpected planner output');
+      if (!plan || !Array.isArray(plan.clips)) throw new Error(t('err.unexpectedPlan'));
       var newPath = plan.demoPath || path;
       var sameDemo = !!prevPlan && samePath(prevPlan.demoPath, newPath);
       var same = sameDemo && planSignature(plan) === sigBefore;
@@ -552,6 +603,10 @@
           state.selected = Object.keys(kept).length ? kept : defaultSelection(visibleHighlights());
         } else {
           state.selected = defaultSelection(visibleHighlights());
+          // Manual trims belong to the old cut points; the ticks mean
+          // something else after a re-detect.
+          state.trims = {};
+          state.trimOpen = '';
         }
       }
       // The output name follows the demo until the user picks a path of their own.
@@ -581,7 +636,7 @@
       var back = $('errorBackBtn');
       if (state.plan && state.demoPath) {
         back.hidden = false;
-        back.textContent = 'Back to ' + basename(state.demoPath);
+        back.textContent = t('error.backTo', { name: basename(state.demoPath) });
       } else {
         back.hidden = true;
       }
@@ -675,7 +730,7 @@
       if (meta.childNodes.length) meta.appendChild(el('span', 'sep'));
       meta.appendChild(el('span', cls || '', text));
     }
-    if (p.rounds) add(p.rounds + ' rounds');
+    if (p.rounds) add(tn(p.rounds, 'strip.rounds'));
     if (p.durationSeconds) add(formatClock(p.durationSeconds));
     if (p.matchDate) add(p.matchDate);
     add(p.demoName || basename(p.demoPath || ''), 'demo-file');
@@ -687,19 +742,19 @@
     var counts = {};
     var order = [];
     (state.plan ? state.highlights : []).forEach(function (h) {
-      var name = h.targetName || 'Unknown';
+      var name = h.targetName || t('common.unknown');
       if (!counts[name]) { counts[name] = 0; order.push(name); }
       counts[name]++;
     });
     order.sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b); });
     var all = document.createElement('option');
     all.value = '';
-    all.textContent = 'All players (' + (state.plan ? state.highlights.length : 0) + ')';
+    all.textContent = t('picker.allPlayers', { n: state.plan ? state.highlights.length : 0 });
     sel.appendChild(all);
     order.forEach(function (name) {
       var o = document.createElement('option');
       o.value = name;
-      o.textContent = name + ' (' + counts[name] + ')' + (state.myName && name === state.myName ? ' · you' : '');
+      o.textContent = name + ' (' + counts[name] + ')' + (state.myName && name === state.myName ? t('picker.youSuffix') : '');
       sel.appendChild(o);
     });
     if (state.filter.player && !counts[state.filter.player]) state.filter.player = '';
@@ -729,29 +784,181 @@
     if (c.k2) parts.push('2K ×' + c.k2);
     if (c.k1) parts.push('1K ×' + c.k1);
     box.textContent = parts.join(' · ');
-    box.title = player + ' in this match' + (state.myName && player === state.myName ? ' (you)' : '') + ': ' + (parts.length ? parts.join(', ') : 'no kills');
+    box.title = t('stats.title', {
+      who: player + (state.myName && player === state.myName ? t('picker.youParen') : ''),
+      parts: parts.length ? parts.join(', ') : t('stats.noKills'),
+    });
     box.hidden = parts.length === 0;
+  }
+
+  // ------------------------------------------------------------------ manual trim
+
+  // A highlight can be trimmed at either end: `start` / `end` are ticks cut
+  // from the first / last segment. Trimming never reaches into the kills: at
+  // least 0.5 s before the first event and 0.5 s after the last event stay.
+  function trimEvents(h) {
+    var evs = [];
+    (h.killTicks || []).forEach(function (x) { evs.push(x); });
+    (h.deathTicks || []).forEach(function (x) { evs.push(x); });
+    if (h.focusTick) evs.push(h.focusTick);
+    var segs = h.segments || [];
+    var firstSeg = segs[0];
+    var lastSeg = segs[segs.length - 1];
+    if (!firstSeg || !lastSeg) return { first: 0, last: 0, firstStart: 0, lastEnd: 0 };
+    var first = evs.length ? Math.min.apply(null, evs) : (firstSeg.startTick || 0);
+    var last = evs.length ? Math.max.apply(null, evs) : (lastSeg.endTick || 0);
+    return { first: first, last: last, firstStart: firstSeg.startTick || 0, lastEnd: lastSeg.endTick || 0 };
+  }
+
+  function trimBounds(h, plan) {
+    var tr = tickRate(plan);
+    var lead = Math.round(tr * 0.5);
+    var ev = trimEvents(h);
+    return {
+      tr: tr,
+      lead: lead,
+      maxStart: Math.max(0, ev.first - ev.firstStart - lead),
+      maxEnd: Math.max(0, ev.lastEnd - ev.last - lead),
+    };
+  }
+
+  function getTrim(h) {
+    var b = trimBounds(h, state.plan);
+    var cur = state.trims[h.id];
+    if (!cur) return { start: 0, end: 0, maxStart: b.maxStart, maxEnd: b.maxEnd };
+    return {
+      start: clamp(Math.round(cur.start || 0), 0, b.maxStart),
+      end: clamp(Math.round(cur.end || 0), 0, b.maxEnd),
+      maxStart: b.maxStart,
+      maxEnd: b.maxEnd,
+    };
+  }
+
+  function setTrim(h, start, end) {
+    var b = trimBounds(h, state.plan);
+    var s = clamp(Math.round(start), 0, b.maxStart);
+    var e = clamp(Math.round(end), 0, b.maxEnd);
+    if (s === 0 && e === 0) delete state.trims[h.id];
+    else state.trims[h.id] = { start: s, end: e };
+  }
+
+  // Length of the highlight as it will be rendered, in ticks.
+  function effectiveTicks(h) {
+    var cur = getTrim(h);
+    return Math.max(0, h.durationTicks - cur.start - cur.end);
+  }
+
+  function trimStepTicks(plan) {
+    return Math.max(1, Math.round(tickRate(plan) / 2));
+  }
+
+  function highlightById(id) {
+    var h = null;
+    state.highlights.forEach(function (x) { if (x.id === id) h = x; });
+    return h;
+  }
+
+  // Rebuild one row in place so the list keeps its scroll position.
+  function refreshRow(id) {
+    var listEl = $('clipList');
+    var row = null;
+    listEl.querySelectorAll('.clip').forEach(function (r) {
+      if (r.getAttribute('data-id') === id) row = r;
+    });
+    var h = highlightById(id);
+    if (!row || !h) { renderList(); return; }
+    row.parentNode.replaceChild(buildHighlightRow(h, state.plan), row);
+  }
+
+  function toggleTrimPanel(id) {
+    state.trimOpen = state.trimOpen === id ? '' : id;
+    refreshRow(id);
+  }
+
+  function nudgeTrim(id, which, delta) {
+    var h = highlightById(id);
+    if (!h) return;
+    var cur = getTrim(h);
+    var step = trimStepTicks(state.plan);
+    if (which === 'start') setTrim(h, cur.start + delta * step, cur.end);
+    else setTrim(h, cur.start, cur.end + delta * step);
+    refreshRow(id);
+    updateSelectionUi();
+  }
+
+  function resetTrim(id) {
+    var h = highlightById(id);
+    if (!h) return;
+    setTrim(h, 0, 0);
+    refreshRow(id);
+    updateSelectionUi();
+  }
+
+  function buildTrimPanel(h, plan) {
+    var tr = tickRate(plan);
+    var b = trimBounds(h, plan);
+    var cur = getTrim(h);
+    var ev = trimEvents(h);
+    var before = Math.max(0, (ev.first - ev.firstStart - cur.start) / tr);
+    var after = Math.max(0, (ev.lastEnd - ev.last - cur.end) / tr);
+
+    var panel = el('div', 'clip-trim');
+    panel.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); });
+
+    function group(labelText, labelTitle, value, which, cut, max) {
+      var g = el('div', 'trim-group');
+      var lab = el('span', 'trim-label', labelText);
+      lab.title = labelTitle;
+      g.appendChild(lab);
+      var minus = el('button', 'trim-step', '−');
+      minus.type = 'button';
+      minus.title = t('trim.minus');
+      minus.disabled = cut >= max;
+      minus.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); nudgeTrim(h.id, which, 1); });
+      g.appendChild(minus);
+      g.appendChild(el('span', 'trim-val mono', value.toFixed(1) + secUnit()));
+      var plus = el('button', 'trim-step', '+');
+      plus.type = 'button';
+      plus.title = t('trim.plus');
+      plus.disabled = cut <= 0;
+      plus.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); nudgeTrim(h.id, which, -1); });
+      g.appendChild(plus);
+      return g;
+    }
+
+    panel.appendChild(group(t('trim.before'), t('trim.beforeTitle'), before, 'start', cur.start, b.maxStart));
+    panel.appendChild(group(t('trim.after'), t('trim.afterTitle'), after, 'end', cur.end, b.maxEnd));
+    var reset = el('button', 'trim-reset', t('trim.reset'));
+    reset.type = 'button';
+    reset.disabled = cur.start === 0 && cur.end === 0;
+    reset.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); resetTrim(h.id); });
+    panel.appendChild(reset);
+    return panel;
   }
 
   function highlightTooltip(h, plan) {
     var tr = tickRate(plan);
     var lines = [];
-    lines.push(h.id + ' · ' + (h.roundNumber ? 'Round ' + h.roundNumber + ' · ' : '') + formatClock((h.focusTick || 0) / tr) + ' · ' + (h.targetName || 'Unknown') + (h.targetSide ? ' (' + h.targetSide + ')' : ''));
+    lines.push(h.id + ' · ' + (h.roundNumber ? t('tooltip.round', { n: h.roundNumber }) + ' · ' : '') + formatClock((h.focusTick || 0) / tr) + ' · ' + (h.targetName || t('common.unknown')) + (h.targetSide ? ' (' + h.targetSide + ')' : ''));
     (h.kills || []).forEach(function (k) {
       var fl = [];
-      if (k.opening) fl.push('opening kill');
-      if (k.trade) fl.push('trade kill');
-      if (k.headshot) fl.push('headshot');
-      if (k.noScope) fl.push('no-scope');
-      if (k.wallbang) fl.push('wallbang');
-      if (k.throughSmoke) fl.push('through smoke');
-      if (k.blinded) fl.push('blinded');
-      if (k.airborne) fl.push('airborne');
-      var who = k.kind === 'death' ? 'died to ' + (k.opponent || '?') : 'killed ' + (k.opponent || '?');
+      if (k.opening) fl.push(t('flag.opening'));
+      if (k.trade) fl.push(t('flag.trade'));
+      if (k.headshot) fl.push(t('flag.headshot'));
+      if (k.noScope) fl.push(t('flag.noscope'));
+      if (k.wallbang) fl.push(t('flag.wallbang'));
+      if (k.throughSmoke) fl.push(t('flag.smoke'));
+      if (k.blinded) fl.push(t('flag.blinded'));
+      if (k.airborne) fl.push(t('flag.air'));
+      var who = k.kind === 'death' ? t('tooltip.diedTo', { who: k.opponent || '?' }) : t('tooltip.killed', { who: k.opponent || '?' });
       lines.push(who + (k.weapon ? ' (' + k.weapon + ')' : '') + (fl.length ? ' — ' + fl.join(', ') : ''));
     });
     if (h.cuts > 0) {
-      lines.push(h.cuts + (h.cuts === 1 ? ' jump cut' : ' jump cuts') + ' — ' + formatSpan(h.skippedTicks / tr) + ' of dead time skipped');
+      lines.push(tn(h.cuts, 'tooltip.cuts', { skipped: formatSpan(h.skippedTicks / tr) }));
+    }
+    var cur = getTrim(h);
+    if (cur.start > 0 || cur.end > 0) {
+      lines.push(t('tooltip.trimmed', { before: (cur.start / tr).toFixed(1), after: (cur.end / tr).toFixed(1) }));
     }
     return lines.join('\n');
   }
@@ -773,7 +980,7 @@
 
     var main = el('span', 'clip-main');
     var line1 = el('span', 'clip-line1');
-    line1.appendChild(el('span', 'clip-player', h.targetName || 'Unknown'));
+    line1.appendChild(el('span', 'clip-player', h.targetName || t('common.unknown')));
 
     var kills = Array.isArray(h.kills) ? h.kills : [];
     var killCount = 0;
@@ -798,16 +1005,16 @@
 
     var tags = el('span', 'tags');
     if (killCount >= 2) tags.appendChild(el('span', 'tag mk', killCount >= 5 ? 'ACE' : killCount + 'K'));
-    if (flags.op) tags.appendChild(el('span', 'tag', 'Opening'));
-    if (flags.tr) tags.appendChild(el('span', 'tag', 'Trade'));
-    if (killCount > 0 && deathCount > 0) tags.appendChild(el('span', 'tag mix', 'Kill + death'));
-    else if (killCount === 0 && deathCount > 0) tags.appendChild(el('span', 'tag death', 'Death'));
+    if (flags.op) tags.appendChild(el('span', 'tag', t('tag.opening')));
+    if (flags.tr) tags.appendChild(el('span', 'tag', t('tag.trade')));
+    if (killCount > 0 && deathCount > 0) tags.appendChild(el('span', 'tag mix', t('tag.killDeath')));
+    else if (killCount === 0 && deathCount > 0) tags.appendChild(el('span', 'tag death', t('tag.death')));
     if (flags.hs) tags.appendChild(el('span', 'tag hs', 'HS'));
-    if (flags.ns) tags.appendChild(el('span', 'tag', 'No-scope'));
-    if (flags.wb) tags.appendChild(el('span', 'tag', 'Wallbang'));
-    if (flags.sm) tags.appendChild(el('span', 'tag', 'Smoke'));
-    if (flags.bl) tags.appendChild(el('span', 'tag', 'Blind'));
-    if (flags.air) tags.appendChild(el('span', 'tag', 'Air'));
+    if (flags.ns) tags.appendChild(el('span', 'tag', t('tag.noscope')));
+    if (flags.wb) tags.appendChild(el('span', 'tag', t('tag.wallbang')));
+    if (flags.sm) tags.appendChild(el('span', 'tag', t('tag.smoke')));
+    if (flags.bl) tags.appendChild(el('span', 'tag', t('tag.blind')));
+    if (flags.air) tags.appendChild(el('span', 'tag', t('tag.air')));
     line1.appendChild(tags);
     main.appendChild(line1);
 
@@ -825,16 +1032,16 @@
         if (ki > 0) {
           var cut = prevSeg !== null && si !== undefined && si !== prevSeg;
           var sep = el('span', 'kv-sep' + (cut ? ' cut' : ''));
-          if (cut) sep.title = 'Jump cut';
+          if (cut) sep.title = t('row.jumpCut');
           line2.appendChild(sep);
         }
         if (si !== undefined) prevSeg = si;
         var kv = el('span', 'kv');
         if (k.kind === 'death') {
-          kv.appendChild(el('span', 'dir', 'died to'));
-          kv.appendChild(document.createTextNode(k.opponent || 'unknown'));
+          kv.appendChild(el('span', 'dir', t('row.diedTo')));
+          kv.appendChild(document.createTextNode(k.opponent || t('row.unknown')));
         } else {
-          kv.appendChild(document.createTextNode(k.opponent || 'unknown'));
+          kv.appendChild(document.createTextNode(k.opponent || t('row.unknown')));
         }
         if (k.weapon) kv.appendChild(el('span', 'weapon', k.weapon));
         line2.appendChild(kv);
@@ -846,8 +1053,8 @@
       for (var i = 0; i < count; i++) {
         if (i > 0) line2.appendChild(el('span', 'kv-sep'));
         var kv2 = el('span', 'kv');
-        if (h.kind === 'death') kv2.appendChild(el('span', 'dir', 'died to'));
-        kv2.appendChild(document.createTextNode(victims[i] || 'unknown'));
+        if (h.kind === 'death') kv2.appendChild(el('span', 'dir', t('row.diedTo')));
+        kv2.appendChild(document.createTextNode(victims[i] || t('row.unknown')));
         if (weapons[i]) kv2.appendChild(el('span', 'weapon', weapons[i]));
         line2.appendChild(kv2);
       }
@@ -859,13 +1066,27 @@
     var meta = el('span', 'clip-meta');
     var when = (h.roundNumber ? 'R' + String(h.roundNumber).padStart(2, '0') + ' · ' : '') + formatClock((h.focusTick || h.startTick || 0) / tr);
     meta.appendChild(el('span', 'clip-when', when));
-    meta.appendChild(el('span', 'clip-dur', (Math.max(0, h.durationTicks) / tr).toFixed(1) + 's'));
+    var trim = getTrim(h);
+    var trimmed = trim.start > 0 || trim.end > 0;
+    meta.appendChild(el('span', 'clip-dur' + (trimmed ? ' trimmed' : ''), shortSec(effectiveTicks(h) / tr)));
     if (h.cuts > 0) {
-      var cutEl = el('span', 'clip-cut', h.cuts === 1 ? '1 jump cut' : h.cuts + ' jump cuts');
-      cutEl.title = formatSpan(h.skippedTicks / tr) + ' of dead time skipped';
+      var cutEl = el('span', 'clip-cut', tn(h.cuts, 'row.jumpCuts'));
+      cutEl.title = t('row.skipped', { span: formatSpan(h.skippedTicks / tr) });
       meta.appendChild(cutEl);
     }
+    var trimBtn = el('button', 'trim-btn' + (trimmed ? ' on' : '') + (state.trimOpen === h.id ? ' open' : ''), t('trim.btn'));
+    trimBtn.type = 'button';
+    trimBtn.title = t('trim.btnTitle');
+    trimBtn.setAttribute('aria-expanded', state.trimOpen === h.id ? 'true' : 'false');
+    trimBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleTrimPanel(h.id);
+    });
+    meta.appendChild(trimBtn);
     row.appendChild(meta);
+
+    if (state.trimOpen === h.id) row.appendChild(buildTrimPanel(h, plan));
 
     row.title = highlightTooltip(h, plan);
     return row;
@@ -878,7 +1099,7 @@
     var all = state.highlights;
     var shown = visibleHighlights();
     $('shownCount').textContent = all.length === 0 ? '' :
-      (shown.length === all.length ? all.length + (all.length === 1 ? ' highlight' : ' highlights') : 'Showing ' + shown.length + ' of ' + all.length);
+      (shown.length === all.length ? tn(all.length, 'list.count') : t('list.showing', { shown: shown.length, all: all.length }));
     // Clear stays usable when nothing is shown (it can still clear a selection).
     document.querySelectorAll('[data-qp]').forEach(function (b) {
       b.disabled = shown.length === 0 && b.getAttribute('data-qp') !== 'none';
@@ -891,15 +1112,15 @@
       var msg;
       var actions = [];
       if (all.length === 0) {
-        msg = 'No kills were found in this demo.';
+        msg = t('emptyList.noKills');
       } else if (q && state.filter.player) {
         // The default player filter is "you"; say so when the search would
         // have found something for the other players.
         var other = filterHighlights('', q, settings.sort).length;
         if (other > 0) {
-          msg = 'No highlights for ' + state.filter.player + ' match “' + q + '”. ' + other + (other === 1 ? ' highlight matches' : ' highlights match') + ' other players.';
+          msg = tn(other, 'emptyList.other', { player: state.filter.player, q: q });
           actions.push({
-            label: 'Search all players (' + other + ')',
+            label: t('emptyList.searchAll', { n: other }),
             fn: function () {
               $('playerFilter').value = '';
               state.filter.player = '';
@@ -908,17 +1129,17 @@
             },
           });
         } else {
-          msg = 'No highlights match “' + q + '”.';
+          msg = t('emptyList.noMatchQ', { q: q });
         }
       } else if (q) {
-        msg = 'No highlights match “' + q + '”.';
+        msg = t('emptyList.noMatchQ', { q: q });
       } else if (state.filter.player) {
-        msg = 'No highlights for ' + state.filter.player + '.';
+        msg = t('emptyList.noForPlayer', { player: state.filter.player });
       } else {
-        msg = 'No highlights match these filters.';
+        msg = t('emptyList.none');
       }
       emptyEl.appendChild(el('div', 'empty-msg', msg));
-      if (q) actions.push({ label: 'Clear search', fn: function () { setSearch(''); $('search').focus(); } });
+      if (q) actions.push({ label: t('emptyList.clearSearch'), fn: function () { setSearch(''); $('search').focus(); } });
       if (actions.length) {
         var row = el('div', 'empty-actions');
         actions.forEach(function (a) {
@@ -990,12 +1211,12 @@
     var num = $('selCount');
     num.textContent = n;
     num.classList.toggle('zero', n === 0);
-    $('selLabel').textContent = n === 1 ? 'highlight selected' : 'highlights selected';
+    $('selLabel').textContent = tn(n, 'sel.label');
     var summary = $('selSummary');
     if (!state.plan) {
-      summary.textContent = 'Open a demo to get started.';
+      summary.textContent = t('sel.noDemo');
     } else if (n === 0) {
-      summary.textContent = 'Tick highlights in the list, or use Quick pick.';
+      summary.textContent = t('sel.pickHint');
     } else {
       var tr = tickRate(state.plan);
       var sec = 0;
@@ -1004,10 +1225,10 @@
       visibleHighlights().forEach(function (h) { vis[h.id] = true; });
       state.highlights.forEach(function (h) {
         if (!state.selected[h.id]) return;
-        sec += Math.max(0, h.durationTicks) / tr;
+        sec += effectiveTicks(h) / tr;
         if (!vis[h.id]) hidden++;
       });
-      summary.textContent = formatSpan(sec) + ' of video' + (hidden ? ' · ' + hidden + ' not shown by the filter' : '');
+      summary.textContent = t('sel.ofVideo', { span: formatSpan(sec) }) + (hidden ? t('sel.hidden', { n: hidden }) : '');
     }
     updateRenderButton();
   }
@@ -1016,25 +1237,34 @@
     var btn = $('renderBtn');
     var n = selectedCount();
     var missing = toolsMissing();
-    var can = !state.running && !state.analyzing && !state.starting && !missing.length && state.plan && n > 0;
+    var can = !state.running && !state.analyzing && !state.starting && !state.queueActive && !missing.length && state.plan && n > 0;
     btn.disabled = !can;
-    btn.textContent = n > 0 ? 'Render ' + n + (n === 1 ? ' highlight' : ' highlights') : 'Render highlights';
-    btn.title = can ? '' : state.analyzing ? 'Analyzing the demo…' : state.starting ? 'Checking the output file…' : !state.plan ? 'Open a demo first' : missing.length ? 'Some tools are missing — open Setup' : n === 0 ? 'Tick at least one highlight first' : '';
+    btn.textContent = n > 0 ? tn(n, 'renderBtn') : t('renderBtn.none');
+    btn.title = can ? '' : state.analyzing ? t('renderBtn.tip.analyzing') : state.starting ? t('renderBtn.tip.starting') : !state.plan ? t('renderBtn.tip.noDemo') : missing.length ? t('renderBtn.tip.missing') : n === 0 ? t('renderBtn.tip.empty') : '';
     btn.hidden = state.running;
+    var qa = $('queueAddBtn');
+    qa.hidden = !(state.plan && n > 0 && !state.running);
+    qa.disabled = !can;
+    qa.textContent = t('queue.add');
+    qa.title = t('queue.addTitle');
     $('cancelBtn').hidden = !state.running;
     if (state.running) {
       $('cancelBtn').disabled = false;
-      $('cancelBtn').textContent = 'Cancel render';
+      $('cancelBtn').textContent = t('cancel.btn');
     }
     // Settings and the demo cannot change while a render is running: edits
     // would silently not apply to the run that is already in progress.
     $('outFields').disabled = !!state.running;
     var chg = $('changeDemoBtn');
     chg.disabled = !!state.running;
-    chg.title = state.running ? 'A render is running — cancel it to open another demo' : '';
+    chg.title = state.running ? t('picker.changeDemoRunning') : '';
     var det = $('detectBtn');
     det.disabled = !!state.running;
-    det.title = state.running ? 'A render is running — cancel it to change detection' : 'How kills are grouped into highlights';
+    det.title = state.running ? t('picker.detectRunning') : t('picker.detectTitle');
+    renderQueueSection();
+    // The update dialog disables "Download & install" while a render or an
+    // analysis is running; keep it in sync when that state changes.
+    renderUpdateUi();
   }
 
   // ------------------------------------------------------------------ render
@@ -1048,7 +1278,19 @@
     picked.sort(settings.render.order === 'score' ? byScore : byTimeline);
     var clips = [];
     picked.forEach(function (h) {
-      h.segments.forEach(function (c) { clips.push(c); });
+      var segs = h.segments;
+      var trim = getTrim(h);
+      segs.forEach(function (c, i) {
+        var cutStart = i === 0 && trim.start > 0;
+        var cutEnd = i === segs.length - 1 && trim.end > 0;
+        if (!cutStart && !cutEnd) { clips.push(c); return; }
+        // Shallow copy so the trim never touches the cached plan.
+        var copy = {};
+        Object.keys(c).forEach(function (k) { copy[k] = c[k]; });
+        if (cutStart) copy.startTick = (c.startTick || 0) + trim.start;
+        if (cutEnd) copy.endTick = (c.endTick || 0) - trim.end;
+        clips.push(copy);
+      });
     });
     var out = {};
     Object.keys(p).forEach(function (k) { out[k] = p[k]; });
@@ -1079,50 +1321,57 @@
     var sub = $('progSub');
     wrap.classList.remove('indet');
     sub.classList.remove('warn');
+    var pq = $('progQueue');
+    if (state.queueRunning) {
+      pq.hidden = false;
+      pq.textContent = t('queue.jobOf', { i: state.queueRunning.i, n: state.queueRunning.n });
+    } else {
+      pq.hidden = true;
+    }
     if (pr.phase === 'starting') {
-      title.textContent = 'Starting…';
+      title.textContent = t('prog.starting');
       pct.textContent = '';
       wrap.classList.add('indet');
-      sub.textContent = 'Preparing ' + pr.total + (pr.total === 1 ? ' clip' : ' clips');
+      sub.textContent = tn(pr.total, 'prog.preparing');
     } else if (pr.phase === 'launch') {
-      title.textContent = 'Launching CS2';
+      title.textContent = t('prog.launch');
       pct.textContent = '';
       wrap.classList.add('indet');
-      sub.textContent = 'Starting the game and loading the demo…';
+      sub.textContent = t('prog.launchSub');
     } else if (pr.phase === 'recording') {
       var f = Math.min(pr.frames, pr.totalTicks);
       var p = pr.totalTicks > 0 ? Math.min(100, Math.round(f / pr.totalTicks * 100)) : 0;
       var idx = clipIndexAt(pr, f);
-      title.textContent = 'Recording in CS2';
+      title.textContent = t('prog.recording');
       pct.textContent = p + '%';
       bar.style.width = Math.max(2, p) + '%';
       var note = '';
       var warn = false;
       if (pr.freezeKill) {
-        note = ' · CS2 froze — stopping it and encoding the clips recorded so far';
+        note = t('prog.note.freezeKill');
         warn = true;
       } else if (pr.frozen) {
-        note = ' · CS2 froze after ' + pr.frozenSec + 's without a new frame';
+        note = t('prog.note.frozen', { sec: pr.frozenSec });
         warn = true;
       } else if (pr.freezeWarn) {
-        note = ' · no new frame for ' + pr.freezeWarn + 's — the game may be frozen';
+        note = t('prog.note.freezeWarn', { sec: pr.freezeWarn });
         warn = true;
       }
-      sub.textContent = 'Clip ' + (idx + 1) + ' of ' + pr.total + ' · ' + pr.frames + ' frames captured' + (pr.elapsed ? ' · ' + pr.elapsed + 's' : '') + note;
+      sub.textContent = t('prog.recSub', { i: idx + 1, n: pr.total, frames: pr.frames }) + (pr.elapsed ? t('prog.elapsed', { s: pr.elapsed }) : '') + note;
       sub.classList.toggle('warn', warn);
     } else if (pr.phase === 'encoding') {
       var pe = pr.total > 0 ? Math.round(pr.encoded / pr.total * 100) : 0;
-      title.textContent = 'Encoding clips';
+      title.textContent = t('prog.encoding');
       pct.textContent = pe + '%';
       bar.style.width = pe + '%';
-      var base = pr.encoded === 0 ? 'Collecting game audio and encoding…' : (pr.encoded + ' of ' + pr.total + ' encoded');
-      sub.textContent = base + (pr.frozen ? ' · CS2 froze — encoding what was recorded before the freeze' : '');
+      var base = pr.encoded === 0 ? t('prog.collect') : t('prog.encodedOf', { done: pr.encoded, total: pr.total });
+      sub.textContent = base + (pr.frozen ? t('prog.note.frozenEnc') : '');
       sub.classList.toggle('warn', !!pr.frozen);
     } else if (pr.phase === 'finalizing') {
-      title.textContent = 'Finishing up';
+      title.textContent = t('prog.finalizing');
       pct.textContent = '100%';
       bar.style.width = '100%';
-      sub.textContent = 'Joining clips into the final video';
+      sub.textContent = t('prog.finalizingSub');
     }
   }
 
@@ -1191,82 +1440,139 @@
     }
   }
 
+  // The last render result is kept as raw data so its text can be rebuilt
+  // when the language changes.
+  function resultTexts(r) {
+    if (r.kind === 'ok') {
+      var warn = '';
+      if (r.warn) {
+        var saved = r.warn.encoded != null
+          ? t('result.clipsOf', { a: r.warn.encoded, b: r.warn.total })
+          : t('result.frozenSavedClips');
+        warn = t('result.frozenWarn', {
+          sec: r.warn.sec,
+          saved: saved,
+          partial: r.warn.partial ? t('result.frozenPartial', { n: r.warn.partial }) : '',
+        });
+      }
+      var meta = '';
+      if (r.meta) {
+        var clips = r.meta.total && r.meta.clips !== r.meta.total
+          ? t('result.clipsOf', { a: r.meta.clips, b: r.meta.total })
+          : tn(r.meta.clips, 'result.clips');
+        meta = t('result.meta', { mib: r.meta.mib, clips: clips });
+      }
+      return { ok: true, warn: warn, meta: meta };
+    }
+    return {
+      ok: false,
+      title: t(r.titleKey),
+      text: r.textKey ? t(r.textKey) : String(r.text || ''),
+      withLog: !!r.withLog,
+    };
+  }
+
+  function renderResultText() {
+    var r = state.lastResult;
+    if (!r) return;
+    var x = resultTexts(r);
+    if (x.ok) {
+      $('resultPath').textContent = r.out;
+      var parts = [];
+      if (x.warn) parts.push(x.warn);
+      if (x.meta) parts.push(x.meta);
+      var rm = $('resultMeta');
+      rm.textContent = parts.join(' · ');
+      rm.hidden = parts.length === 0;
+      rm.className = 'result-meta' + (x.warn ? ' warn' : '');
+    } else {
+      $('resultErrTitle').textContent = x.title;
+      $('resultErrText').textContent = x.text;
+      $('showLogBtn').hidden = !x.withLog;
+    }
+  }
+
   function showResultOk(out, meta, warn) {
     state.lastOut = out;
-    $('resultPath').textContent = out;
-    var rm = $('resultMeta');
-    var parts = [];
-    if (warn) parts.push(warn);
-    if (meta) parts.push(meta);
-    rm.textContent = parts.join(' · ');
-    rm.hidden = parts.length === 0;
-    rm.className = 'result-meta' + (warn ? ' warn' : '');
+    state.lastResult = { kind: 'ok', out: out, meta: meta || null, warn: warn || null };
+    renderResultText();
     $('resultOk').hidden = false;
     $('resultErr').hidden = true;
   }
 
-  function showResultError(title, text, withLog) {
-    $('resultErrTitle').textContent = title;
-    $('resultErrText').textContent = text;
-    $('showLogBtn').hidden = !withLog;
+  function showResultError(titleKey, text, withLog, textKey) {
+    state.lastResult = { kind: 'err', titleKey: titleKey, text: textKey ? '' : String(text || ''), textKey: textKey || '', withLog: !!withLog };
+    renderResultText();
     $('resultErr').hidden = false;
     $('resultOk').hidden = true;
   }
 
+  // Checks the destination the same way for Render and Add to queue: a folder
+  // is refused, ".mp4" is appended when missing, an existing file is only
+  // replaced after the user agrees. `beforeReplace(out)` runs before the
+  // replace prompt and can return true to cancel the whole thing (e.g. the
+  // file is already queued). Returns the final path, or '' when the user
+  // backed out or the path is unusable.
+  async function resolveOut(raw, beforeReplace) {
+    var out = String(raw || '').trim();
+    if (!out) return '';
+    var info = await pathInfo(out);
+    if (info.dir) {
+      toast(t('toast.pathIsFolder'), 'err');
+      $('outPath').focus();
+      $('outPath').select();
+      return '';
+    }
+    if (!/\.mp4$/i.test(out)) {
+      out += '.mp4';
+      $('outPath').value = out;
+      info = await pathInfo(out);
+      if (info.dir) {
+        toast(t('toast.pathIsFolder'), 'err');
+        $('outPath').focus();
+        $('outPath').select();
+        return '';
+      }
+    }
+    settings.render.outPath = out;
+    settings.render.outCustom = !(settings.render.autoOut && samePath(out, settings.render.autoOut));
+    saveSettings();
+    if (info.file) {
+      if (beforeReplace && beforeReplace(out)) return '';
+      var replace = await confirmDialog({
+        title: t('confirm.replaceTitle'),
+        text: t('confirm.replaceText', { out: out }),
+        ok: t('confirm.replaceOk'),
+        cancel: t('confirm.replaceCancel'),
+      });
+      if (!replace) return '';
+    }
+    return out;
+  }
+
   async function startRender() {
-    if (state.running || state.analyzing || state.starting || !state.plan) return;
+    if (state.running || state.analyzing || state.starting || state.queueActive || !state.plan) return;
     if (toolsMissing().length) { openSetup(); return; }
     if (selectedCount() === 0) return;
-    var out = $('outPath').value.trim();
-    if (!out) { $('outPath').focus(); toast('Choose where to save the video first.', 'warn'); return; }
+    if (!$('outPath').value.trim()) { $('outPath').focus(); toast(t('toast.chooseOut'), 'warn'); return; }
 
     // The destination is checked asynchronously (and may wait for the user to
     // confirm an overwrite), so block a second click until that is settled.
     state.starting = true;
     updateRenderButton();
     try {
-      // Check the destination before a long recording: a folder is not a file
-      // name, and an existing video is only replaced after the user agrees.
-      var info = await pathInfo(out);
-      if (info.dir) {
-        toast('That path is a folder — add a file name ending in .mp4.', 'err');
-        $('outPath').focus();
-        $('outPath').select();
-        return;
-      }
-      if (!/\.mp4$/i.test(out)) {
-        out += '.mp4';
-        $('outPath').value = out;
-        info = await pathInfo(out);
-        if (info.dir) {
-          toast('That path is a folder — add a file name ending in .mp4.', 'err');
-          $('outPath').focus();
-          $('outPath').select();
-          return;
-        }
-      }
-      settings.render.outPath = out;
-      settings.render.outCustom = !(settings.render.autoOut && samePath(out, settings.render.autoOut));
-      saveSettings();
-      if (info.file) {
-        var replace = await confirmDialog({
-          title: 'Replace the existing video?',
-          text: out + '\n\nA file with this name already exists. Rendering will overwrite it.',
-          ok: 'Replace',
-          cancel: 'Keep it',
-        });
-        if (!replace) return;
-      }
+      var out = await resolveOut($('outPath').value);
+      if (!out) return;
       if (state.running || state.analyzing) return;
-      await launchRender(out);
+      await launchRender(out, null);
     } finally {
       state.starting = false;
       updateRenderButton();
     }
   }
 
-  async function launchRender(out) {
-    var plan = buildRenderPlan();
+  async function launchRender(out, job) {
+    var plan = job ? job.plan : buildRenderPlan();
     if (plan.clips.length === 0) return;
     var req = {
       node: settings.tools.node.trim(),
@@ -1277,8 +1583,8 @@
       ffmpeg: settings.tools.ffmpeg.trim(),
       plan: plan,
       out: out,
-      noAudio: !settings.render.audio,
-      noTrueView: !settings.render.trueView,
+      noAudio: job ? job.noAudio : !settings.render.audio,
+      noTrueView: job ? job.noTrueView : !settings.render.trueView,
       keepWork: false,
       workDir: '',
     };
@@ -1301,7 +1607,7 @@
     $('progBar').style.width = '0%';
     renderProgress();
     updateRenderButton();
-    logLine('> rendering ' + selectedCount() + ' highlight(s) as ' + plan.clips.length + ' clip(s) to ' + out, 'sys');
+    logLine('> rendering ' + (job ? job.count : selectedCount()) + ' highlight(s) as ' + plan.clips.length + ' clip(s) to ' + out, 'sys');
     try {
       await invoke('start_render', { req: req });
     } catch (err) {
@@ -1311,7 +1617,8 @@
       updateRenderButton();
       var msg = String(err && err.message ? err.message : err);
       logLine('error: ' + msg, 'err');
-      showResultError('Could not start the render', msg, false);
+      showResultError('result.startFailed', msg, false);
+      if (state.queueActive) stopQueue();
     }
   }
 
@@ -1319,14 +1626,158 @@
     if (!state.running) return;
     var btn = $('cancelBtn');
     btn.disabled = true;
-    btn.textContent = 'Cancelling…';
+    btn.textContent = t('cancel.cancelling');
     try {
       await invoke('cancel_render');
     } catch (err) {
       logLine('cancel failed: ' + err, 'err');
       btn.disabled = false;
-      btn.textContent = 'Cancel render';
+      btn.textContent = t('cancel.btn');
     }
+  }
+
+  // ------------------------------------------------------------------ queue
+
+  // Queued jobs are snapshots of the render plan (selection, trims, output
+  // path, resolution, audio / TrueView), so the user can keep editing the
+  // picker while jobs wait. Jobs render one after another; a failure or a
+  // cancel stops the run and leaves the remaining jobs in the queue.
+
+  function queueSig() {
+    return lang + '#' + state.queue.map(function (j) { return j.out + '|' + j.label; }).join('\n') +
+      '#' + (state.queueRunning ? state.queueRunning.i + '/' + state.queueRunning.n : '') +
+      (state.queueActive ? 'a' : '') + (state.running ? 'r' : '');
+  }
+
+  function renderQueueSection() {
+    var sec = $('queueSection');
+    if (!sec) return;
+    sec.hidden = state.queue.length === 0 && !state.queueActive;
+    var list = $('queueList');
+    var sig = queueSig();
+    if (sig !== renderQueueSection.sig) {
+      renderQueueSection.sig = sig;
+      list.textContent = '';
+      state.queue.forEach(function (j, i) {
+        // Finished jobs are shifted off the front, so the running job is
+        // always the first one left in the list.
+        var active = !!state.queueRunning && i === 0;
+        var item = el('div', 'queue-item' + (active ? ' active' : ''));
+        item.title = j.out;
+        var info = el('div', 'queue-info');
+        info.appendChild(el('div', 'queue-name', j.label));
+        var parts = [];
+        if (j.mapName) parts.push(mapLabel(j.mapName));
+        if (j.player) parts.push(j.player);
+        parts.push(tn(j.count, 'queue.hlCount'));
+        parts.push(shortSec(j.seconds));
+        parts.push(j.width + '×' + j.height);
+        info.appendChild(el('div', 'queue-meta mono', parts.join(' · ')));
+        item.appendChild(info);
+        var x = el('button', 'queue-x', '×');
+        x.type = 'button';
+        x.title = t('queue.remove');
+        x.setAttribute('aria-label', t('queue.remove'));
+        x.disabled = !!state.running;
+        x.addEventListener('click', function () { removeQueueJob(i); });
+        item.appendChild(x);
+        list.appendChild(item);
+      });
+    }
+    var run = $('queueRunBtn');
+    run.textContent = t('queue.run', { n: state.queue.length });
+    run.disabled = !!state.running || state.analyzing || state.starting || state.queueActive || state.queue.length === 0 || !!toolsMissing().length;
+    $('queueClear').disabled = !!state.running || state.queueActive || state.queue.length === 0;
+  }
+
+  async function addToQueue() {
+    if (state.running || state.analyzing || state.starting || state.queueActive || !state.plan) return;
+    if (toolsMissing().length) { openSetup(); return; }
+    if (selectedCount() === 0) return;
+    if (!$('outPath').value.trim()) { $('outPath').focus(); toast(t('toast.chooseOut'), 'warn'); return; }
+    state.starting = true;
+    updateRenderButton();
+    try {
+      var out = await resolveOut($('outPath').value, function (o) {
+        if (state.queue.some(function (j) { return samePath(j.out, o); })) {
+          toast(t('queue.dup', { name: basename(o) }), 'warn');
+          return true;
+        }
+        return false;
+      });
+      if (!out) return;
+      var plan = buildRenderPlan();
+      if (plan.clips.length === 0) return;
+      var tr = tickRate(state.plan);
+      var ticks = plan.clips.reduce(function (a, c) { return a + Math.max(0, c.endTick - c.startTick); }, 0);
+      state.queue.push({
+        plan: clone(plan),
+        out: out,
+        noAudio: !settings.render.audio,
+        noTrueView: !settings.render.trueView,
+        label: basename(out),
+        count: selectedCount(),
+        ticks: ticks,
+        seconds: ticks / tr,
+        width: settings.render.width,
+        height: settings.render.height,
+        fps: settings.render.fps,
+        mapName: state.plan.mapName || '',
+        player: state.filter.player || '',
+      });
+      renderQueueSection();
+      toast(t('queue.added', { name: basename(out) }), 'ok');
+    } finally {
+      state.starting = false;
+      updateRenderButton();
+    }
+  }
+
+  function removeQueueJob(i) {
+    if (state.running) return;
+    state.queue.splice(i, 1);
+    renderQueueSection();
+    updateRenderButton();
+  }
+
+  function clearQueue() {
+    if (state.running) return;
+    state.queue = [];
+    state.queueDone = 0;
+    renderQueueSection();
+    updateRenderButton();
+  }
+
+  function startQueue() {
+    if (state.running || state.analyzing || state.starting || state.queueActive || !state.queue.length) return;
+    if (toolsMissing().length) { openSetup(); return; }
+    state.queueActive = true;
+    state.queueDone = 0;
+    state.queueRunning = { i: 1, n: state.queue.length };
+    startNextQueueJob();
+  }
+
+  function startNextQueueJob() {
+    if (!state.queueActive) return;
+    if (!state.queue.length) { stopQueue(); return; }
+    var job = state.queue[0];
+    if (!job.plan || !job.plan.clips || job.plan.clips.length === 0) {
+      state.queue.shift();
+      state.queueDone++;
+      startNextQueueJob();
+      return;
+    }
+    state.queueRunning = { i: state.queueDone + 1, n: state.queueDone + state.queue.length };
+    renderQueueSection();
+    updateRenderButton();
+    launchRender(job.out, job);
+  }
+
+  function stopQueue() {
+    state.queueActive = false;
+    state.queueRunning = null;
+    renderQueueSection();
+    updateRenderButton();
   }
 
   function onRenderDone(p) {
@@ -1335,29 +1786,233 @@
     state.running = false;
     state.prog = null;
     $('progress').hidden = true;
+    $('progQueue').hidden = true;
     var cd = $('closeDialog');
     if (cd.open) { cd.returnValue = 'stay'; cd.close(); }
     updateRenderButton();
+    var queued = state.queueActive;
     if (p.success) {
       logLine('== render finished ==', 'ok');
-      var meta = '';
-      if (pr && pr.outMiB) meta = pr.outMiB + ' MiB · ' + pr.outClips + (pr.outTotal && pr.outClips !== pr.outTotal ? ' of ' + pr.outTotal : '') + (pr.outClips === 1 ? ' clip' : ' clips');
-      var warn = '';
-      if (pr && pr.frozen) {
-        warn = 'CS2 froze after ' + pr.frozenSec + 's — saved the ' + (pr.frozenEncoded != null ? pr.frozenEncoded + ' of ' + pr.frozenTotal + ' clips' : 'clips') + ' recorded before the freeze' + (pr.frozenPartial ? ' (' + pr.frozenPartial + ' cut short)' : '');
-      }
+      var meta = (pr && pr.outMiB) ? { mib: pr.outMiB, clips: pr.outClips, total: pr.outTotal } : null;
+      var warn = (pr && pr.frozen) ? { sec: pr.frozenSec, encoded: pr.frozenEncoded != null ? pr.frozenEncoded : null, total: pr.frozenTotal, partial: pr.frozenPartial || 0 } : null;
       showResultOk(state.lastOut, meta, warn);
+      if (queued) {
+        state.queue.shift();
+        state.queueDone++;
+        state.queueRunning = null;
+        if (state.queue.length) {
+          renderQueueSection();
+          setTimeout(startNextQueueJob, 800);
+        } else {
+          var done = state.queueDone;
+          state.queueActive = false;
+          renderQueueSection();
+          updateRenderButton();
+          toast(tn(done, 'queue.finished'), 'ok');
+        }
+      }
     } else if (p.cancelled) {
       logLine('== render cancelled ==', 'err');
-      showResultError('Render cancelled', 'No video was written.', false);
+      showResultError('result.cancelledTitle', '', false, 'result.cancelledText');
+      if (queued) stopQueue();
     } else {
       var detail = '';
       if (state.lastErrLine) detail = state.lastErrLine.replace(/^\[render\]\s*/, '');
-      if (!detail) detail = p.error ? String(p.error) : (p.code != null ? 'exit code ' + p.code : 'unknown error');
+      if (!detail) detail = p.error ? String(p.error) : (p.code != null ? t('result.exitCode', { n: p.code }) : t('result.unknownError'));
       logLine('== render failed: ' + detail + ' ==', 'err');
-      showResultError('Render failed', detail, true);
+      showResultError('result.failedTitle', detail, true);
       openLog();
+      if (queued) stopQueue();
     }
+  }
+
+  // ------------------------------------------------------------------ language
+
+  function detectLang() {
+    if (settings.lang === 'en' || settings.lang === 'ru') return settings.lang;
+    var nav = String((navigator && navigator.language) || '').toLowerCase();
+    return nav.indexOf('ru') === 0 ? 'ru' : 'en';
+  }
+
+  // Fills the static text in index.html that carries a data-i18n* attribute.
+  function applyI18nDom() {
+    document.querySelectorAll('[data-i18n]').forEach(function (e) { e.textContent = t(e.getAttribute('data-i18n')); });
+    document.querySelectorAll('[data-i18n-title]').forEach(function (e) { e.title = t(e.getAttribute('data-i18n-title')); });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach(function (e) { e.setAttribute('placeholder', t(e.getAttribute('data-i18n-placeholder'))); });
+    document.querySelectorAll('[data-i18n-aria]').forEach(function (e) { e.setAttribute('aria-label', t(e.getAttribute('data-i18n-aria'))); });
+  }
+
+  // Re-renders every piece of UI that is built in JS (rows, stats, buttons…).
+  function refreshDynamicText() {
+    updateToolsUi();
+    updateEmptyState();
+    if (state.plan) {
+      renderMatchStrip();
+      renderPlayerFilter();
+      renderPlayerStats();
+      renderList();
+    }
+    updateSelectionUi();
+    renderUpdateUi();
+    renderResultText();
+  }
+
+  function applyLanguage() {
+    lang = detectLang();
+    document.documentElement.lang = lang;
+    applyI18nDom();
+    var sel = $('langSel');
+    if (sel) sel.value = settings.lang || '';
+    refreshDynamicText();
+  }
+
+  // ------------------------------------------------------------------ update
+
+  function renderUpdateUi() {
+    var u = state.update;
+    var info = u.info;
+    var btn = $('updateBtn');
+    if (info && info.available) {
+      btn.hidden = false;
+      btn.textContent = t('update.banner', { version: info.version });
+      btn.title = t('update.bannerTitle');
+    } else {
+      btn.hidden = true;
+    }
+
+    // Setup dialog status line
+    var st = $('updateStatus');
+    var scls = 'setup-status';
+    var stxt = '';
+    if (u.status === 'checking') stxt = t('update.checking');
+    else if (u.status === 'uptodate') { stxt = t('update.upToDateShort', { version: u.version }); scls += ' ok'; }
+    else if (u.status === 'available') { stxt = t('update.availableShort', { version: info ? info.version : '' }); scls += ' warn'; }
+    else if (u.status === 'checkError') { stxt = t('update.failed', { err: u.error }); scls += ' warn'; }
+    else if (u.status === 'installError') { stxt = t('update.installFailed', { err: u.error }); scls += ' warn'; }
+    else if (u.status === 'downloading' || u.status === 'installing' || u.status === 'restarting') {
+      stxt = t('update.availableShort', { version: info ? info.version : '' });
+      scls += ' warn';
+    }
+    st.textContent = stxt;
+    st.className = scls;
+    $('checkUpdateBtn').disabled = u.status === 'checking' || u.status === 'downloading' || u.status === 'installing' || u.status === 'restarting';
+
+    // Update dialog
+    if (!info) return;
+    $('updateTitle').textContent = t('update.title');
+    $('updateDesc').textContent = t('update.desc', { version: info.version, current: info.current || u.version });
+    var notes = $('updateNotes');
+    if (info.notes) {
+      notes.hidden = false;
+      notes.textContent = String(info.notes).slice(0, 4000);
+    } else {
+      notes.hidden = true;
+      notes.textContent = '';
+    }
+    var canInstall = !!(info.sha256 && info.url);
+    var busy = u.status === 'downloading' || u.status === 'installing' || u.status === 'restarting';
+    var inst = $('updateInstallBtn');
+    inst.hidden = !canInstall;
+    inst.disabled = busy || !!state.running || !!state.analyzing;
+    $('updateLaterBtn').hidden = busy;
+    $('updateClose').hidden = busy;
+    $('updatePageBtn').disabled = busy;
+    $('updateProgress').hidden = !busy;
+    var dstate = $('updateDlgState');
+    var dcls = 'setup-status';
+    var dtxt = '';
+    if (u.status === 'downloading') {
+      $('updateProgressText').textContent = t('update.downloading', { size: info.size ? (info.size / 1048576).toFixed(1) : '?' });
+    } else if (u.status === 'installing') {
+      $('updateProgressText').textContent = t('update.installing');
+    } else if (u.status === 'restarting') {
+      $('updateProgressText').textContent = t('update.restarting', { version: info.version });
+    } else if (u.status === 'installError') {
+      dtxt = t('update.installFailed', { err: u.error });
+      dcls += ' warn';
+    } else if (!canInstall) {
+      dtxt = t('update.noAuto');
+    } else if (state.running || state.analyzing) {
+      dtxt = t('update.runningBlock');
+      dcls += ' warn';
+    }
+    dstate.textContent = dtxt;
+    dstate.className = dcls;
+  }
+
+  async function checkUpdate(manual) {
+    if (!invoke) return;
+    var u = state.update;
+    if (u.status === 'checking' || u.status === 'downloading' || u.status === 'installing' || u.status === 'restarting') return;
+    u.status = 'checking';
+    u.error = '';
+    renderUpdateUi();
+    try {
+      var info = await invoke('check_update');
+      u.info = info;
+      if (info && info.current) u.version = info.current;
+      if (info && info.available) {
+        u.status = 'available';
+        renderUpdateUi();
+        if (manual) openUpdateDialog();
+      } else {
+        u.status = 'uptodate';
+        renderUpdateUi();
+        if (manual) toast(t('update.upToDate', { version: u.version }), 'ok');
+      }
+    } catch (err) {
+      var msg = String(err && err.message ? err.message : err);
+      u.status = 'checkError';
+      u.error = msg;
+      renderUpdateUi();
+      if (manual) toast(t('update.checkFailed', { err: msg }), 'err');
+    }
+  }
+
+  function openUpdateDialog() {
+    var dlg = $('updateDialog');
+    renderUpdateUi();
+    if (!dlg.open) dlg.showModal();
+  }
+
+  async function installUpdate() {
+    var u = state.update;
+    var info = u.info;
+    if (!info || !info.available || !info.url || !info.sha256) return;
+    if (state.running || state.analyzing) { renderUpdateUi(); return; }
+    u.status = 'downloading';
+    u.error = '';
+    renderUpdateUi();
+    // Download, hash check and extraction happen in one Rust command; the
+    // text switches to "verifying" once the download had time to finish.
+    var verifying = setTimeout(function () {
+      if (u.status === 'downloading') { u.status = 'installing'; renderUpdateUi(); }
+    }, 1500);
+    try {
+      await invoke('install_update', { url: info.url, sha256: info.sha256, version: info.version });
+      clearTimeout(verifying);
+      u.status = 'restarting';
+      renderUpdateUi();
+      // Let the WebView paint the message before the process exits; the
+      // update script waits for this process to end, swaps the files and
+      // starts FragCut again.
+      setTimeout(function () { invoke('quit_app').catch(function () { /* ignore */ }); }, 1400);
+    } catch (err) {
+      clearTimeout(verifying);
+      u.status = 'installError';
+      u.error = String(err && err.message ? err.message : err);
+      renderUpdateUi();
+    }
+  }
+
+  async function loadVersion() {
+    if (!invoke) return;
+    try {
+      var v = await invoke('app_version');
+      state.update.version = String(v || '');
+      $('aboutVersion').textContent = 'FragCut ' + state.update.version;
+      renderUpdateUi();
+    } catch (e) { /* ignore */ }
   }
 
   // ------------------------------------------------------------------ settings inputs
@@ -1399,7 +2054,7 @@
   async function pickOut() {
     try {
       var picked = await invoke('pick_file', {
-        title: 'Save highlight video as',
+        title: t('dialog.saveVideo'),
         extensions: ['mp4'],
         save: true,
         defaultPath: $('outPath').value || joinPath(state.detected.outDir, 'highlights.mp4'),
@@ -1412,7 +2067,7 @@
       syncRenderInputs();
     } catch (err) {
       logLine('pick failed: ' + err, 'err');
-      toast('Could not open the save dialog: ' + err, 'err');
+      toast(t('toast.saveDialogFailed', { err: err }), 'err');
     }
   }
 
@@ -1456,12 +2111,12 @@
       if (zone) zone.classList.toggle('drag', !!on);
     }
     function accept(paths) {
-      if (state.running) { toast('A render is running — cancel it before opening another demo.', 'warn'); return; }
+      if (state.running) { toast(t('toast.renderRunning'), 'warn'); return; }
       var dem = (paths || []).find(function (x) { return /\.dem$/i.test(x); });
       if (dem) openDemo(dem);
       else if (paths && paths.length) {
         logLine('that file is not a .dem demo: ' + paths[0], 'err');
-        toast('That file is not a .dem demo: ' + basename(paths[0]), 'err');
+        toast(t('toast.notDemo', { name: basename(paths[0]) }), 'err');
       }
     }
     try {
@@ -1579,14 +2234,14 @@
       if (!state.lastOut) return;
       invoke('open_file', { path: state.lastOut }).catch(function (e) {
         logLine('open failed: ' + e, 'err');
-        toast('Could not open the video: ' + e, 'err');
+        toast(t('toast.openVideoFailed', { err: e }), 'err');
       });
     });
     $('showFolderBtn').addEventListener('click', function () {
       if (!state.lastOut) return;
       invoke('open_path', { path: state.lastOut }).catch(function (e) {
         logLine('show in folder failed: ' + e, 'err');
-        toast('Could not open the folder: ' + e, 'err');
+        toast(t('toast.openFolderFailed', { err: e }), 'err');
       });
     });
     $('errorBackBtn').addEventListener('click', function () { if (state.plan) showPicker(); });
@@ -1607,8 +2262,8 @@
       var text = $('log').textContent || '';
       var btn = $('copyLog');
       function done(ok) {
-        btn.textContent = ok ? 'Copied' : 'Copy failed';
-        setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+        btn.textContent = ok ? t('log.copied') : t('log.copyFailed');
+        setTimeout(function () { btn.textContent = t('log.copy'); }, 1400);
       }
       function fallback() {
         try {
@@ -1650,7 +2305,7 @@
         var id = btn.getAttribute('data-pick');
         try {
           var picked = await invoke('pick_file', {
-            title: 'Select ' + TOOL_FILES[id],
+            title: t('dialog.selectTool', { name: TOOL_FILES[id] }),
             extensions: id === 'renderScript' ? ['mjs', 'js'] : ['exe'],
             save: false,
             defaultPath: settings.tools[id] || '',
@@ -1663,7 +2318,7 @@
           checkToolField(id);
         } catch (err) {
           logLine('pick failed: ' + err, 'err');
-          toast('Could not open the file dialog: ' + err, 'err');
+          toast(t('toast.pickFailed', { err: err }), 'err');
         }
       });
     });
@@ -1684,6 +2339,32 @@
     $('detectDialog').addEventListener('submit', function (ev) { ev.preventDefault(); applyDetect(); });
     $('detectReset').addEventListener('click', function () { fillDetectDialog(DEFAULT_DETECT); });
 
+    $('queueAddBtn').addEventListener('click', addToQueue);
+    $('queueRunBtn').addEventListener('click', startQueue);
+    $('queueClear').addEventListener('click', clearQueue);
+
+    $('langSel').addEventListener('change', function () {
+      var v = $('langSel').value;
+      settings.lang = (v === 'en' || v === 'ru') ? v : '';
+      saveSettings();
+      applyLanguage();
+    });
+    $('checkUpdateBtn').addEventListener('click', function () { checkUpdate(true); });
+    $('updateBtn').addEventListener('click', openUpdateDialog);
+    $('updateClose').addEventListener('click', function () { $('updateDialog').close(); });
+    $('updateLaterBtn').addEventListener('click', function () { $('updateDialog').close(); });
+    $('updateInstallBtn').addEventListener('click', installUpdate);
+    $('updatePageBtn').addEventListener('click', function () {
+      var info = state.update.info;
+      var url = info ? (info.pageUrl || info.url || '') : '';
+      if (!url) return;
+      invoke('open_url', { url: url }).catch(function (e) { logLine('open url failed: ' + e, 'err'); });
+    });
+    $('updateDialog').addEventListener('cancel', function (ev) {
+      var s = state.update.status;
+      if (s === 'downloading' || s === 'installing' || s === 'restarting') ev.preventDefault();
+    });
+
     setupDragDrop();
   }
 
@@ -1692,6 +2373,7 @@
   async function init() {
     loadSettings();
     wire();
+    applyLanguage();
     syncRenderInputs();
     syncToolInputs();
     syncSearchUi();
@@ -1704,9 +2386,11 @@
       logLine('Tauri API not available — open this page through the FragCut app.', 'err');
       var note = $('missingNote');
       note.hidden = false;
-      note.textContent = 'Desktop bridge not available.';
+      note.textContent = t('err.noBridge');
       return;
     }
+
+    loadVersion();
 
     listen('render-log', function (ev) {
       var p = ev.payload || {};
@@ -1742,6 +2426,12 @@
     } catch (e) { /* ignore */ }
 
     if (settings.lastDemo) openDemo(settings.lastDemo, true);
+
+    // Quiet update check a moment after start-up; the result only shows up
+    // as a button in the top bar (and in Setup), never as a popup.
+    setTimeout(function () {
+      if (state.update.status === 'idle') checkUpdate(false);
+    }, 2500);
   }
 
   if (document.readyState === 'loading') {

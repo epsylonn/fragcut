@@ -1077,11 +1077,504 @@ fn is_running(state: State<RenderState>) -> bool {
     state.running.load(Ordering::SeqCst)
 }
 
+#[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+// ---------------------------------------------------------------------------
+// WebView2 runtime
+// ---------------------------------------------------------------------------
+//
+// The window is rendered by the Microsoft Edge WebView2 runtime. Windows 11
+// ships it; on Windows 10 it may be missing, and then the window would never
+// appear. Check the registry up front and say what to install instead.
+
+const WEBVIEW2_CLIENT: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+const WEBVIEW2_DOWNLOAD_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+/// A WebView2 install shows up as a `pv` version value; an empty string or
+/// "0.0.0.0" means "not installed".
+fn webview2_installed_from(values: &[Option<String>]) -> bool {
+    values.iter().flatten().any(|v| {
+        let t = v.trim();
+        !t.is_empty() && t != "0.0.0.0"
+    })
+}
+
+fn webview2_version() -> Option<String> {
+    let keys = [
+        format!(r"HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{WEBVIEW2_CLIENT}"),
+        format!(r"HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\{WEBVIEW2_CLIENT}"),
+        format!(r"HKCU\Software\Microsoft\EdgeUpdate\Clients\{WEBVIEW2_CLIENT}"),
+    ];
+    let vals: Vec<Option<String>> = keys.iter().map(|k| reg_query_value(k, "pv")).collect();
+    if !webview2_installed_from(&vals) {
+        return None;
+    }
+    vals.into_iter().flatten().map(|v| v.trim().to_string()).find(|v| !v.is_empty() && v != "0.0.0.0")
+}
+
+#[cfg(windows)]
+fn ensure_webview2() {
+    if webview2_version().is_some() {
+        return;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let msg = format!(
+        "FragCut needs the Microsoft Edge WebView2 Runtime to show its window, but it is not installed on this computer.\n\nInstall it from:\n{WEBVIEW2_DOWNLOAD_URL}\n\nThen start FragCut again."
+    );
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let text = wide(&msg);
+    let title = wide("FragCut");
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+    std::process::exit(1);
+}
+
+#[cfg(not(windows))]
+fn ensure_webview2() {}
+
+// ---------------------------------------------------------------------------
+// portable self-update
+// ---------------------------------------------------------------------------
+//
+// FragCut ships as a portable folder (no installer), so the Tauri updater -
+// which installs MSI/NSIS bundles - does not apply. Instead:
+//   check_update   - reads the latest GitHub release (tag, notes, assets) and
+//                    compares its version with this build's version.
+//   install_update - downloads the release zip with curl.exe, checks its
+//                    SHA-256 against the digest GitHub reports for the asset,
+//                    extracts it with tar.exe and writes a small cmd script
+//                    that waits for FragCut to exit, copies the new files over
+//                    the bundle folder and starts FragCut again.
+
+const UPDATE_FEED: &str = "https://api.github.com/repos/epsylonn/fragcut/releases/latest";
+/// Testing hook: point the update check at another release JSON feed.
+const UPDATE_FEED_ENV: &str = "FRAGCUT_UPDATE_FEED";
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    available: bool,
+    version: String,
+    current: String,
+    notes: String,
+    /// Direct download of the Windows zip; empty when the release has no
+    /// asset with a SHA-256 digest (then only the release page is offered).
+    url: String,
+    sha256: String,
+    size: u64,
+    page_url: String,
+}
+
+/// "v1.3.0" / "1.3.0-beta.1" -> (1, 3, 0). Only the numeric major.minor.patch
+/// part takes part in the comparison.
+fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
+    let t = s.trim().trim_start_matches(['v', 'V']);
+    let core = t.split(['-', '+']).next().unwrap_or("");
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer(candidate: &str, current: &str) -> bool {
+    match (parse_semver(candidate), parse_semver(current)) {
+        (Some(c), Some(cur)) => c > cur,
+        _ => false,
+    }
+}
+
+fn is_hex_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Picks the Windows release archive out of a GitHub release's asset list.
+/// Only assets that carry a SHA-256 digest (`digest: "sha256:..."`) qualify.
+fn pick_windows_asset(assets: &[serde_json::Value], version: &str) -> Option<(String, u64, String, String)> {
+    let wanted = format!("fragcut-{version}-win64.zip").to_lowercase();
+    let mut fallback = None;
+    for a in assets {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let lower = name.to_lowercase();
+        if !lower.starts_with("fragcut-") || !lower.ends_with("-win64.zip") {
+            continue;
+        }
+        let url = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+        let digest = a.get("digest").and_then(|v| v.as_str()).unwrap_or("");
+        let sha = digest.strip_prefix("sha256:").unwrap_or("").to_lowercase();
+        if url.is_empty() || !is_hex_sha256(&sha) {
+            continue;
+        }
+        let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        if lower == wanted {
+            return Some((name.to_string(), size, url.to_string(), sha));
+        }
+        if fallback.is_none() {
+            fallback = Some((name.to_string(), size, url.to_string(), sha));
+        }
+    }
+    fallback
+}
+
+fn update_info_from_release(json: &serde_json::Value, current: &str) -> Result<UpdateInfo, String> {
+    if let Some(msg) = json.get("message").and_then(|v| v.as_str()) {
+        if json.get("tag_name").is_none() {
+            return Err(format!("GitHub API: {msg}"));
+        }
+    }
+    let tag = json.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+    if version.is_empty() || parse_semver(&version).is_none() {
+        return Err("the release feed has no usable version tag".to_string());
+    }
+    let page_url = json.get("html_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut notes = json.get("body").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if notes.chars().count() > 6000 {
+        notes = notes.chars().take(6000).collect::<String>() + "…";
+    }
+    let available = is_newer(&version, current);
+    let (url, sha256, size) = if available {
+        let assets = json.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        match pick_windows_asset(&assets, &version) {
+            Some((_name, size, url, sha)) => (url, sha, size),
+            None => (String::new(), String::new(), 0),
+        }
+    } else {
+        (String::new(), String::new(), 0)
+    };
+    Ok(UpdateInfo { available, version, current: current.to_string(), notes, url, sha256, size, page_url })
+}
+
+/// Only https links are accepted; plain http is allowed for a local test feed.
+fn url_allowed(url: &str) -> bool {
+    let u = url.trim().to_lowercase();
+    if u.starts_with("https://") {
+        return true;
+    }
+    let local_feed = std::env::var(UPDATE_FEED_ENV).map(|v| !v.trim().is_empty()).unwrap_or(false);
+    local_feed && (u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:"))
+}
+
+/// Windows system tools first (System32\curl.exe, System32\tar.exe), then PATH.
+fn system_tool(name: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let p = PathBuf::from(root).join("System32").join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    find_in_path(&[name.trim_end_matches(".exe")])
+}
+
+fn curl_get(url: &str, max_time: u32) -> Result<Vec<u8>, String> {
+    let curl = system_tool("curl.exe").ok_or_else(|| "curl.exe was not found on this system".to_string())?;
+    let mut cmd = Command::new(curl);
+    cmd.args([
+        "-sS",
+        "-L",
+        "--fail",
+        "--max-time",
+        &max_time.to_string(),
+        "-H",
+        &format!("User-Agent: FragCut/{}", env!("CARGO_PKG_VERSION")),
+        "-H",
+        "Accept: application/vnd.github+json",
+        url,
+    ]);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    hide_window(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("could not run curl.exe: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            format!("request failed (curl exit {:?})", out.status.code())
+        } else {
+            err
+        });
+    }
+    Ok(out.stdout)
+}
+
+#[tauri::command(async)]
+fn check_update() -> Result<UpdateInfo, String> {
+    let feed = std::env::var(UPDATE_FEED_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| UPDATE_FEED.to_string());
+    if !url_allowed(&feed) {
+        return Err("the update feed URL must start with https://".to_string());
+    }
+    let body = curl_get(feed.trim(), 20)?;
+    let json: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "the update feed did not return JSON".to_string())?;
+    update_info_from_release(&json, env!("CARGO_PKG_VERSION"))
+}
+
+fn sha256_hex_file(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut f = std::fs::File::open(path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let ca = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
+    let cb = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    let sa = ca.to_string_lossy();
+    let sb = cb.to_string_lossy();
+    let sa = sa.trim_end_matches(['\\', '/']);
+    let sb = sb.trim_end_matches(['\\', '/']);
+    if cfg!(windows) {
+        sa.eq_ignore_ascii_case(sb)
+    } else {
+        sa == sb
+    }
+}
+
+/// Finds the folder inside the extracted archive that holds fragcut.exe
+/// (the release zip wraps everything in one top-level folder, e.g. `fragcut/`).
+fn find_update_root(extract_dir: &Path) -> Option<PathBuf> {
+    let ok = |d: &Path| d.join("fragcut.exe").is_file() && d.join("orchestrator").join("render.mjs").is_file();
+    if ok(extract_dir) {
+        return Some(extract_dir.to_path_buf());
+    }
+    let mut found: Option<PathBuf> = None;
+    for ent in std::fs::read_dir(extract_dir).ok()?.flatten() {
+        let p = ent.path();
+        if p.is_dir() && ok(&p) {
+            if found.is_some() {
+                return None; // ambiguous archive
+            }
+            found = Some(p);
+        }
+    }
+    found
+}
+
+/// Runs after FragCut has exited: waits until fragcut.exe is gone, copies the
+/// extracted update over the bundle folder and starts FragCut again. All paths
+/// come from environment variables so the script stays plain ASCII (cmd.exe
+/// reads batch files in the OEM code page, which would garble non-ASCII paths).
+const APPLY_SCRIPT: &str = "@echo off\r\n\
+setlocal\r\n\
+:wait\r\n\
+tasklist /FI \"IMAGENAME eq %FRAGCUT_UPD_EXE%\" /NH 2>nul | find /I \"%FRAGCUT_UPD_EXE%\" >nul\r\n\
+if not errorlevel 1 (\r\n\
+  ping -n 1 -w 400 127.0.0.1 >nul\r\n\
+  goto wait\r\n\
+)\r\n\
+robocopy \"%FRAGCUT_UPD_SRC%\" \"%FRAGCUT_UPD_DST%\" /E /IS /IT /R:5 /W:1 /NJH /NJS /NP /NFL /NDL >nul\r\n\
+start \"\" \"%FRAGCUT_UPD_START%\"\r\n\
+(goto) 2>nul & del /f /q \"%~f0\" & rd /s /q \"%FRAGCUT_UPD_DIR%\"\r\n";
+
+/// Downloads, verifies and stages an update, then hands the swap over to the
+/// apply script. The caller quits FragCut afterwards (quit_app) so the script
+/// can replace fragcut.exe and restart it.
+#[tauri::command(async)]
+fn install_update(state: State<RenderState>, url: String, sha256: String, version: String) -> Result<(), String> {
+    if state.running.load(Ordering::SeqCst) {
+        return Err("A render is running - finish or cancel it before updating.".into());
+    }
+    if !cfg!(windows) {
+        return Err("self-update is only supported on Windows".into());
+    }
+    let url = url.trim();
+    if !url_allowed(url) {
+        return Err("the update URL is not allowed".into());
+    }
+    let want = sha256.trim().to_lowercase();
+    if !is_hex_sha256(&want) {
+        return Err("the release asset has no valid SHA-256 digest".into());
+    }
+    if parse_semver(&version).is_none() {
+        return Err("invalid version".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let install_dir = exe
+        .parent()
+        .ok_or_else(|| "cannot locate the FragCut folder".to_string())?
+        .to_path_buf();
+    let exe_name = exe
+        .file_name()
+        .ok_or_else(|| "cannot locate fragcut.exe".to_string())?
+        .to_string_lossy()
+        .to_string();
+    // Only the portable bundle (exe at the tree root, next to orchestrator\)
+    // can update itself.
+    let home = home_dir().ok_or_else(|| "cannot locate the FragCut folder".to_string())?;
+    if !same_dir(&home, &install_dir) || !install_dir.join("orchestrator").join("render.mjs").is_file() {
+        return Err("Self-update only works in the portable FragCut folder (fragcut.exe next to orchestrator\\). Download the new zip from the release page instead.".into());
+    }
+    // The folder has to be writable.
+    let probe = install_dir.join(format!(".fragcut-write-test-{}", std::process::id()));
+    std::fs::write(&probe, b"x").map_err(|e| format!("The FragCut folder is not writable: {e}"))?;
+    let _ = std::fs::remove_file(&probe);
+
+    let staging = std::env::temp_dir().join(format!("fragcut-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    let extract = staging.join("pkg");
+    std::fs::create_dir_all(&extract).map_err(|e| format!("could not create the update folder: {e}"))?;
+    let zip = staging.join("update.zip");
+
+    // 1. download
+    let curl = system_tool("curl.exe").ok_or_else(|| "curl.exe was not found on this system".to_string())?;
+    let mut dl = Command::new(curl);
+    dl.args([
+        "-sS",
+        "-L",
+        "--fail",
+        "--max-time",
+        "900",
+        "--retry",
+        "2",
+        "-H",
+        &format!("User-Agent: FragCut/{}", env!("CARGO_PKG_VERSION")),
+        "-o",
+    ]);
+    dl.arg(&zip).arg(url);
+    dl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    hide_window(&mut dl);
+    let dl_out = dl.output().map_err(|e| format!("could not run curl.exe: {e}"))?;
+    if !dl_out.status.success() || !zip.is_file() {
+        let _ = std::fs::remove_dir_all(&staging);
+        let err = String::from_utf8_lossy(&dl_out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            format!("download failed (curl exit {:?})", dl_out.status.code())
+        } else {
+            err
+        });
+    }
+
+    // 2. verify
+    let got = match sha256_hex_file(&zip) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
+    if got != want {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("checksum mismatch: the download does not match the release (expected {want}, got {got})"));
+    }
+
+    // 3. extract
+    let tar = system_tool("tar.exe").ok_or_else(|| "tar.exe was not found on this system".to_string())?;
+    let mut ex = Command::new(&tar);
+    ex.arg("-xf").arg(&zip).arg("-C").arg(&extract);
+    ex.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    hide_window(&mut ex);
+    let ex_out = ex.output().map_err(|e| format!("could not run tar.exe: {e}"))?;
+    let _ = std::fs::remove_file(&zip);
+    if !ex_out.status.success() {
+        let _ = std::fs::remove_dir_all(&staging);
+        let err = String::from_utf8_lossy(&ex_out.stderr).trim().to_string();
+        return Err(format!("could not extract the update: {err}"));
+    }
+    let root = match find_update_root(&extract) {
+        Some(r) => r,
+        None => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err("the update archive does not contain a FragCut bundle".to_string());
+        }
+    };
+
+    // 4. hand over to a small cmd script that swaps the files after this process exits
+    let script = staging.join("apply-update.cmd");
+    std::fs::write(&script, APPLY_SCRIPT).map_err(|e| format!("could not write the update script: {e}"))?;
+    let start_path = install_dir.join(&exe_name);
+    let mut cmd = Command::new("cmd");
+    cmd.arg("/C")
+        .arg(&script)
+        .env("FRAGCUT_UPD_SRC", &root)
+        .env("FRAGCUT_UPD_DST", &install_dir)
+        .env("FRAGCUT_UPD_EXE", &exe_name)
+        .env("FRAGCUT_UPD_START", &start_path)
+        .env("FRAGCUT_UPD_DIR", &staging)
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    hide_window(&mut cmd);
+    cmd.spawn().map_err(|e| {
+        let _ = std::fs::remove_dir_all(&staging);
+        format!("could not start the update script: {e}")
+    })?;
+    Ok(())
+}
+
+/// Removes staging folders left by earlier self-updates (best effort).
+fn cleanup_update_dirs() {
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for ent in rd.flatten() {
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.starts_with("fragcut-update-") {
+                let _ = std::fs::remove_dir_all(ent.path());
+            }
+        }
+    }
+}
+
+/// Opens an http(s) link in the default browser (used for the release page).
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let u = url.trim();
+    let lower = u.to_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("only http(s) links can be opened".into());
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+        let verb = wide("open");
+        let target = wide(u);
+        let r = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // ShellExecuteW returns a value > 32 on success.
+        if (r as isize) > 32 {
+            Ok(())
+        } else {
+            Err(format!("could not open the link (code {})", r as isize))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        Command::new(opener).arg(u).spawn().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    ensure_webview2();
     #[cfg(windows)]
     if !acquire_single_instance() {
         return;
     }
+    cleanup_update_dirs();
     tauri::Builder::default()
         .manage(RenderState::default())
         .on_window_event(|window, event| {
@@ -1100,13 +1593,17 @@ fn main() {
             pick_file,
             open_path,
             open_file,
+            open_url,
             path_info,
             analyze_demo,
             start_render,
             cancel_render,
             quit_app,
             copy_text,
-            is_running
+            is_running,
+            app_version,
+            check_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running FragCut");
@@ -1152,5 +1649,99 @@ mod tests {
         assert_eq!(work_dir_for(r"C:\Users\me\Videos\demo-highlights.mp4"), PathBuf::from(r"C:\Users\me\Videos\demo-highlights.fragcut-work"));
         assert_eq!(work_dir_for(r"C:\out\a.b.mp4"), PathBuf::from(r"C:\out\a.b.fragcut-work"));
         assert_eq!(work_dir_for(r"D:\clips\noext"), PathBuf::from(r"D:\clips\noext.fragcut-work"));
+    }
+
+    #[test]
+    fn semver_comparison_decides_if_an_update_is_newer() {
+        assert_eq!(parse_semver("v1.3.0"), Some((1, 3, 0)));
+        assert_eq!(parse_semver("1.3.0-beta.1"), Some((1, 3, 0)));
+        assert_eq!(parse_semver("nope"), None);
+        assert!(is_newer("v1.3.1", "1.3.0"));
+        assert!(is_newer("1.10.0", "1.9.9"));
+        assert!(is_newer("2.0.0", "1.99.99"));
+        assert!(is_newer("v1.3.0", "1.2.9"));
+        assert!(!is_newer("v1.3.0", "1.3.0"));
+        assert!(!is_newer("1.2.9", "1.3.0"));
+        assert!(!is_newer("garbage", "1.3.0"));
+        assert!(!is_newer("1.4.0", "garbage"));
+    }
+
+    #[test]
+    fn release_feed_picks_the_windows_zip_with_digest() {
+        let sha = "a".repeat(64);
+        let json = serde_json::json!({
+            "tag_name": "v1.3.1",
+            "html_url": "https://github.com/epsylonn/fragcut/releases/tag/v1.3.1",
+            "body": "Fixes",
+            "assets": [
+                {"name": "source.zip", "size": 10, "browser_download_url": "https://example.invalid/source.zip", "digest": "sha256:zz"},
+                {"name": "fragcut-1.3.1-win64.zip", "size": 123, "browser_download_url": "https://example.invalid/fragcut-1.3.1-win64.zip", "digest": format!("sha256:{sha}")}
+            ]
+        });
+        let info = update_info_from_release(&json, "1.3.0").unwrap();
+        assert!(info.available);
+        assert_eq!(info.version, "1.3.1");
+        assert_eq!(info.url, "https://example.invalid/fragcut-1.3.1-win64.zip");
+        assert_eq!(info.sha256, sha);
+        assert_eq!(info.size, 123);
+        assert_eq!(info.notes, "Fixes");
+        assert_eq!(info.page_url, "https://github.com/epsylonn/fragcut/releases/tag/v1.3.1");
+        // Same version: nothing to install.
+        let same = update_info_from_release(&json, "1.3.1").unwrap();
+        assert!(!same.available && same.url.is_empty());
+        // An asset without a digest is not offered for automatic install.
+        let nodigest = serde_json::json!({
+            "tag_name": "v9.0.0",
+            "assets": [{"name": "fragcut-9.0.0-win64.zip", "size": 1, "browser_download_url": "https://example.invalid/x.zip"}]
+        });
+        let info2 = update_info_from_release(&nodigest, "1.3.0").unwrap();
+        assert!(info2.available && info2.url.is_empty());
+        // API error bodies are reported as errors.
+        assert!(update_info_from_release(&serde_json::json!({"message": "API rate limit exceeded"}), "1.3.0").is_err());
+    }
+
+    #[test]
+    fn update_archive_root_is_found() {
+        let base = std::env::temp_dir().join(format!("fragcut-test-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let top = base.join("fragcut");
+        std::fs::create_dir_all(top.join("orchestrator")).unwrap();
+        std::fs::write(top.join("fragcut.exe"), b"x").unwrap();
+        std::fs::write(top.join("orchestrator").join("render.mjs"), b"x").unwrap();
+        assert_eq!(find_update_root(&base), Some(top.clone()));
+        std::fs::remove_file(top.join("orchestrator").join("render.mjs")).unwrap();
+        assert_eq!(find_update_root(&base), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sha256_matches_known_vector() {
+        let p = std::env::temp_dir().join(format!("fragcut-test-sha-{}.txt", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        assert_eq!(sha256_hex_file(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn webview2_presence_comes_from_the_pv_value() {
+        assert!(!webview2_installed_from(&[None, None, None]));
+        assert!(!webview2_installed_from(&[Some(String::new()), Some("0.0.0.0".into())]));
+        assert!(webview2_installed_from(&[None, Some("131.0.2903.112".into())]));
+    }
+
+    #[test]
+    fn update_links_must_be_https() {
+        assert!(url_allowed("https://github.com/epsylonn/fragcut/releases"));
+        assert!(!url_allowed("http://example.com/file.zip"));
+        assert!(!url_allowed("file:///C:/Windows/System32/cmd.exe"));
+        assert!(!url_allowed("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn apply_script_is_plain_ascii_and_uses_env_paths() {
+        assert!(APPLY_SCRIPT.is_ascii());
+        for needle in ["%FRAGCUT_UPD_SRC%", "%FRAGCUT_UPD_DST%", "%FRAGCUT_UPD_EXE%", "%FRAGCUT_UPD_START%", "robocopy", ":wait"] {
+            assert!(APPLY_SCRIPT.contains(needle), "missing {needle}");
+        }
     }
 }

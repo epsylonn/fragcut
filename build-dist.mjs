@@ -21,6 +21,21 @@
 // node.exe / ffmpeg.exe can be supplied with --node / --ffmpeg (or
 // FRAGCUT_NODE_EXE / FRAGCUT_FFMPEG_EXE) instead of the fetched copies.
 // Prerequisites for building: Go, Rust (MSVC toolchain on Windows), Node.js.
+//
+// Code signing (optional, Windows only) - fragcut.exe and fragcut-core.exe are
+// signed with signtool.exe when a certificate is configured; without one the
+// step is skipped and the build is unchanged:
+//
+//   FRAGCUT_SIGN_PFX=<file.pfx>            code-signing certificate file, plus
+//   FRAGCUT_SIGN_PFX_PASSWORD=<password>   its password (omit if none)
+//   FRAGCUT_SIGN_THUMBPRINT=<sha1>         or: thumbprint of a certificate in
+//                                          the Windows certificate store
+//   FRAGCUT_SIGNTOOL=<signtool.exe>        optional; else PATH, else the
+//                                          newest Windows Kits 10 SDK found
+//   FRAGCUT_SIGN_TIMESTAMP=<url|none>      RFC 3161 timestamp server, default
+//                                          http://timestamp.digicert.com
+//   FRAGCUT_SIGN_DESC=<text>               signature description, default
+//                                          "FragCut <version>"
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,7 +44,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // <repo> (the git repository root)
 const PARENT = path.dirname(HERE);
 const IS_WIN = process.platform === 'win32';
@@ -119,6 +134,13 @@ function buildUi() {
     if (isFile(exe)) { log('cargo not found - using existing UI exe'); return exe; }
     fail('cargo not found (set FRAGCUT_CARGO_EXE or put cargo on PATH)');
   }
+  // The frontend (ui/dist) is embedded at compile time but cargo does not
+  // track it as a dependency, so bump main.rs to force the re-embed.
+  try {
+    const mainRs = path.join(HERE, 'ui', 'src-tauri', 'src', 'main.rs');
+    const now = new Date();
+    fs.utimesSync(mainRs, now, now);
+  } catch { /* missing file: cargo will report it */ }
   log('building UI: cargo build --release');
   const r = run(cargo, ['build', '--release'], { cwd: path.join(HERE, 'ui', 'src-tauri') });
   if (!r.ok) fail('cargo build failed');
@@ -228,6 +250,62 @@ if (WITH_RUNTIME) {
 }
 
 // ---------------------------------------------------------------------------
+// 3b. optional code signing
+// ---------------------------------------------------------------------------
+
+function findSignTool() {
+  if (!IS_WIN) return null;
+  const cands = [process.env.FRAGCUT_SIGNTOOL || '', which(['signtool.exe']) || ''];
+  // Windows Kits 10 SDKs, newest version first.
+  const kits = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, 'C:\\Program Files (x86)'].filter(Boolean);
+  for (const k of kits) {
+    const base = path.join(k, 'Windows Kits', '10', 'bin');
+    let vers = [];
+    try { vers = fs.readdirSync(base).sort().reverse(); } catch { /* SDK not installed */ }
+    for (const v of vers) cands.push(path.join(base, v, 'x64', 'signtool.exe'));
+  }
+  return cands.find((c) => c && isFile(c)) || null;
+}
+
+function signDist() {
+  const pfx = process.env.FRAGCUT_SIGN_PFX || '';
+  const thumb = process.env.FRAGCUT_SIGN_THUMBPRINT || '';
+  if (!pfx && !thumb) {
+    log('code signing: skipped (set FRAGCUT_SIGN_PFX + FRAGCUT_SIGN_PFX_PASSWORD, or FRAGCUT_SIGN_THUMBPRINT, to sign)');
+    return;
+  }
+  if (!IS_WIN) fail('code signing is only supported on Windows (signtool.exe)');
+  const signtool = findSignTool();
+  if (!signtool) fail('signtool.exe not found - install the Windows SDK or set FRAGCUT_SIGNTOOL');
+  const desc = process.env.FRAGCUT_SIGN_DESC || `FragCut ${VERSION}`;
+  const ts = process.env.FRAGCUT_SIGN_TIMESTAMP == null ? 'http://timestamp.digicert.com' : process.env.FRAGCUT_SIGN_TIMESTAMP;
+  const args = ['sign', '/fd', 'SHA256', '/d', desc];
+  if (ts && ts.toLowerCase() !== 'none') args.push('/tr', ts, '/td', 'SHA256');
+  if (pfx) {
+    if (!isFile(pfx)) fail('FRAGCUT_SIGN_PFX does not exist: ' + pfx);
+    args.push('/f', pfx);
+    if (process.env.FRAGCUT_SIGN_PFX_PASSWORD) args.push('/p', process.env.FRAGCUT_SIGN_PFX_PASSWORD);
+  } else {
+    args.push('/sha1', thumb.replace(/\s+/g, ''));
+  }
+  const files = [path.join(OUT, 'fragcut.exe'), path.join(OUT, 'core', 'fragcut-core.exe')];
+  log('code signing with ' + signtool + (ts && ts.toLowerCase() !== 'none' ? ' (timestamp ' + ts + ')' : ' (no timestamp)'));
+  for (const f of files) {
+    const r = run(signtool, [...args, f]);
+    if (!r.ok) fail('signtool sign failed for ' + path.relative(OUT, f));
+    log('  signed ' + path.relative(OUT, f));
+  }
+  // Verification is informational: a test certificate that is not in the
+  // machine's trusted root store signs fine but does not verify with /pa.
+  for (const f of files) {
+    const r = run(signtool, ['verify', '/pa', f], { capture: true });
+    if (r.ok) log('  verified ' + path.relative(OUT, f));
+    else log('  note: signature of ' + path.relative(OUT, f) + ' is present but not trusted on this machine (self-signed certificate?)');
+  }
+}
+signDist();
+
+// ---------------------------------------------------------------------------
 // 4. README + notices
 // ---------------------------------------------------------------------------
 
@@ -256,13 +334,23 @@ Quick start
        air, opening, trade; or filter by player;
      - sort the list "Best first" (multi-kills, opening and trade kills,
        headshots, no-scopes, wallbangs first) or "Timeline";
-     - use Quick pick: Top 5 / Top 10 / Top 20, All shown, Clear.
+     - use Quick pick: Top 5 / Top 10 / Top 20, All shown, Clear;
+     - "Trim" on a row opens a small panel that cuts seconds off the start
+       ("Before") or the end ("After") of that highlight in 0.5 s steps. The
+       cut never reaches into the kills: at least 0.5 s before the first kill
+       and after the last kill always stay.
    The 8 best highlights of the current player filter are ticked by default.
 5. On the right choose where to save, the resolution, frame rate (30/60/120),
    the clip order in the video, game audio and TrueView. Then click
    "Render N highlights".
 6. CS2 starts by itself, plays the chosen clips and closes. When it is done,
    click "Open video" or "Show in folder".
+7. Render queue: to make several videos in one session, set the output file
+   and click "Add to queue" instead of "Render N highlights". Every queued job
+   keeps the selection, trims, output file and video settings it had when it
+   was added, so the list can be edited while jobs wait. "Render queue (N)"
+   renders the jobs one after another; if a job fails or is cancelled the
+   queue stops and keeps the remaining jobs so they can be retried.
 
 During recording the CS2 window plays fast-forward and jumps between clips.
 That is expected: frames are captured one per demo tick and the mp4 is built
@@ -283,6 +371,27 @@ a pause may be before it is cut ("Skip pauses over" - 0 keeps the whole round
 continuous), and whether deaths (victim POV) and team kills are listed.
 Applying re-reads the demo and rebuilds the list.
 
+Language
+--------
+The interface follows the Windows display language: English or Russian. It
+can be changed at any time under "Setup" -> Language ("System" follows Windows).
+
+Updates
+-------
+FragCut reads the public release list at
+https://github.com/epsylonn/fragcut/releases shortly after it starts (and on
+demand under "Setup" -> "Check for updates"). When a newer version exists, an
+"Update to X.Y.Z" button appears in the top bar. It shows the release notes;
+"Download and install" fetches the release zip, checks its SHA-256 against the
+one published in the release, then copies the new bundle over the FragCut
+folder and restarts FragCut. Settings and videos are untouched. Self-update
+only works in the portable FragCut folder (fragcut.exe next to orchestrator\),
+not when fragcut.exe was copied somewhere on its own. If FragCut is in a
+folder your user cannot
+write to (for example C:\Program Files), start it as administrator to update
+or unpack the new zip over it by hand. The check only reads the public
+release list - nothing is uploaded and no account is involved.
+
 What is in this folder
 ----------------------
   fragcut.exe                  desktop UI (Tauri v2, WebView2)
@@ -297,12 +406,15 @@ What is in this folder
 Requirements
 ------------
 - Windows 10/11 x64 with the Microsoft Edge WebView2 runtime (preinstalled
-  on Windows 11; the UI window needs it).
+  on Windows 11 and up-to-date Windows 10; the UI window needs it). If it is
+  missing, FragCut says so at startup and opens the Microsoft download page.
 - Steam (logged in) and Counter-Strike 2 installed. CS2 is found automatically
   in the common Steam library folders; otherwise set the path under Setup.
 - A GPU/driver able to run CS2. HLAE injects into cs2.exe the same way it does
   when used directly; some antivirus products may ask about it.
-- The exe is not code-signed, so SmartScreen may show a warning on first run.
+- Release builds may be code-signed by the publisher. If a build is not
+  signed, SmartScreen may show a warning on first run ("More info" -> "Run
+  anyway"); the SHA-256 of the release zip is listed on the releases page.
 
 Command line (optional)
 -----------------------
@@ -385,8 +497,9 @@ It bundles the following unmodified upstream open-source components:
 
 5. UI runtime libraries (statically linked into fragcut.exe):
    Tauri 2, tao, wry, WebView2 loader (MIT/Apache-2.0), rfd (MIT),
-   serde (MIT/Apache-2.0), windows-sys (MIT/Apache-2.0). The window is
-   rendered by the Microsoft Edge WebView2 runtime installed on the system.
+   serde (MIT/Apache-2.0), windows-sys (MIT/Apache-2.0), sha2 (MIT/Apache-2.0).
+   The window is rendered by the Microsoft Edge WebView2 runtime installed on
+   the system.
 
 Counter-Strike 2 and Steam are property of Valve Corporation; this tool only
 starts the installed game through HLAE. It does not modify game files.

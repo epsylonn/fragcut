@@ -70,6 +70,7 @@ if (mode === 'analyze') {
     var s = {};
     try { s = JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch (e) {}
     s.lastDemo = ${JSON.stringify(demo)};
+    s.lang = 'en';
     localStorage.setItem(k, JSON.stringify(s));
     return true;
   })()`);

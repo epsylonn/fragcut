@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest an improvement or a new feature
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: "What are you trying to do today, and where does FragCut get in the way?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to happen?
+      description: "Describe the behaviour you have in mind. Mockups or screenshots of other tools are fine."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Highlight detection / scoring
+        - Highlight picker
+        - Trim
+        - Render queue
+        - Rendering / output options
+        - Interface and language
+        - Updates / distribution
+        - Command line
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: "Anything you tried, or how another tool handles it."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this has not been requested yet.
+          required: true
+        - label: I understand FragCut is a free, open-source project and has no account, watermark or online service.
+          required: false

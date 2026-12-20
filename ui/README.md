@@ -16,7 +16,7 @@ replaced only after the user confirms.
 ```
 ui/
   dist/                 frontend (plain HTML/CSS/JS, loaded from disk - no bundler, no CDN)
-    index.html  style.css  app.js
+    index.html  style.css  app.js  i18n.js   (i18n.js: English + Russian strings)
   tools/
     make-icon.ps1       regenerates the app icon (vector-drawn at every size, PowerShell 5.1 + GDI+)
   src-tauri/
@@ -69,6 +69,23 @@ ui/
    options (pre-roll, post-roll, skip pauses over, include deaths, include team kills) and
    re-analyses. *Apply & re-analyze* is the dialog's submit button, so `Enter` in any field
    applies the edit; the × or `Esc` closes without saving.
+   - **Trim** (button on the row): opens a panel with *Before* and *After* controls - `−` / `+`
+     step the cut by half a second, `−` is *Shorter* and `+` is *Longer*, disabled on the side
+     where the cut cannot go further. At least 0.5 s before the first kill / after the last kill
+     always stays. The row shows its trimmed length, a `Trimmed` marker and the tooltip says
+     how much was cut; *Reset* restores the automatic range. Trims are per highlight id, applied
+     to the first / last segment of the render plan (`startTick += start`, `endTick -= end`),
+     kept across re-renders and across a re-analysis with the same highlight ids, and dropped
+     when the highlight list changes or another demo is opened.
+   - **Render queue:** *Add to queue* snapshots the current render plan (selection with trims,
+     output path, resolution, fps, order, audio, TrueView) as a job. It runs the same
+     destination checks as *Render* (existing file → *Replace the existing video?* prompt; a file
+     already queued is refused before the prompt). The queue section lists each job with its
+     meta line (`Map · player · N highlights · length · WxH`), a remove × and *Clear queue*.
+     *Render queue (N)* starts the jobs one after another: each job is a normal render (the
+     sidebar status reads *Queue job X of Y*); finished jobs are shifted off the list, the
+     running one is highlighted. A failed or cancelled job stops the queue and stays in the
+     list to retry; the queue controls are locked while a job runs.
 4. **Output.** Path (default `<Videos>\<demo>-highlights.mp4`; it follows the demo while it is
    automatic and stops following once you type or browse to a path of your own - typing the
    automatic name back in resumes following), resolution (1080p/1440p/4K/720p), output FPS
@@ -94,8 +111,25 @@ ui/
    bottom. The log colours real errors and `SKIPPED` clips red, warnings gold, and does not
    treat `launching HLAE (timeout Ns)` as an error.
 
-Settings (tool paths, detection options, render options, last demo) are remembered in
-`localStorage` under `fragcut-ui/v2`.
+7. **Language.** *Setup → Language* offers *System default*, English and Русский. System
+   default follows the WebView2 UI language (Russian when it starts with `ru`, otherwise
+   English). Switching applies immediately to the static DOM (`data-i18n*` attributes), to the
+   rebuilt picker/rows/sidebar, and to the result card (the last result is kept as raw data and
+   re-rendered from `i18n.js`). `document.documentElement.lang` follows the choice.
+8. **Updates.** About 2.5 s after start-up the app calls `check_update` (and again from
+   *Setup → Check for updates*). When a newer release exists the top bar shows *Update X
+   available*; the dialog shows the version, release notes, and either *Download & install* or
+   (release without a verified asset) *Release page*. *Download & install* is disabled while a
+   render or an analysis is running (it re-syncs whenever the render state changes). The dialog
+   shows *Downloading…* → *Verifying and preparing…* → *FragCut will close, install X and start
+   again…*, then invokes `quit_app`; on failure the error stays in the dialog (e.g. a checksum
+   mismatch) and nothing is replaced. *Later* / × close the dialog; the banner stays.
+9. **Start-up check.** Before the window is created `ensure_webview2()` reads the WebView2
+   runtime version from the registry (`pv` value under EdgeUpdate Clients); when it is missing
+   the app shows a native message box with the Microsoft download link and exits.
+
+Settings (tool paths, detection options, render options, last demo, language) are remembered in
+`localStorage` under `fragcut-ui/v2`. Trims and the queue are session state (not persisted).
 
 ## Rust commands
 
@@ -112,6 +146,10 @@ Settings (tool paths, detection options, render options, last demo) are remember
 | `is_running` | Lets the UI re-attach after a reload. |
 | `open_path` | Reveals the output file in Explorer. |
 | `open_file` | Opens the output video with the default player. |
+| `open_url` | Opens a link (the release page) in the default browser (`ShellExecuteW`). |
+| `app_version` | The build version (`CARGO_PKG_VERSION`), shown in *Setup* and in the update dialog. |
+| `check_update` | Reads the latest GitHub release JSON (https only; `FRAGCUT_UPDATE_FEED` overrides the URL for tests), picks the `fragcut-*-win64.zip` asset that has a `sha256:` digest, and compares the release tag with the app version (major.minor.patch). Returns `UpdateInfo` (`available, version, current, notes, url, sha256, size, pageUrl`); `url` is empty when the release has no verified asset. |
+| `install_update` | Refuses while a render is running; requires the exe to live in the app folder (`home_dir()` with `orchestrator/render.mjs`) and the folder to be writable. Downloads the zip with `curl.exe` into `%TEMP%\fragcut-update-<pid>\update.zip`, verifies its SHA-256 (and size) against the values from `check_update`, extracts with `tar.exe`, finds the bundle root (`fragcut.exe` + `orchestrator/render.mjs` at the root or one folder down) and writes `apply-update.cmd` (waits for the FragCut process to exit, `robocopy /E /IS /IT` the new files over the app folder, starts FragCut again, removes the staging folder). The script is spawned hidden and the UI quits shortly after. `cleanup_update_dirs()` removes stale staging folders on the next start. |
 
 ## Design
 
@@ -149,7 +187,10 @@ No `tauri-cli` / npm is needed (`withGlobalTauri: true` exposes `window.__TAURI_
 
 `node ..\build-dist.mjs --zip` packages the exe as `dist\fragcut\fragcut.exe` together with
 everything it needs (`core\fragcut-core.exe`, `orchestrator\`, `tools\hlae\`, `runtime\node.exe`,
-`tools\ffmpeg\`, README, third-party notices) and zips it to `dist\fragcut-0.3.0-win64.zip`.
+`tools\ffmpeg\`, README, third-party notices) and zips it to `dist\fragcut-0.4.0-win64.zip`.
+With a signing certificate configured (`FRAGCUT_SIGN_PFX` + `FRAGCUT_SIGN_PFX_PASSWORD` or
+`FRAGCUT_SIGN_THUMBPRINT`) it signs `fragcut.exe` and `core\fragcut-core.exe` with
+`signtool.exe` before zipping; otherwise it logs `code signing: skipped`.
 `detect_tools` looks next to the exe first:
 
 | Tool | Search order |
@@ -166,10 +207,13 @@ elsewhere), re-detects the tool paths instead of keeping stale ones.
 
 ## Verification
 
-- `cargo build --release` succeeds with the MSVC toolchain (tauri 2, `rfd` 0.15, `windows-sys`
-  0.59); output `src-tauri\target\release\fragcut.exe` (~6.5 MB). `cargo test --release` covers
-  the ActiveUser → SteamID64 conversion, the `loginusers.vdf` parser, the `cs2.exe` pid parser,
-  the `tasklist` CSV parser and the work-folder path layout (5 tests).
+- `cargo build --release` succeeds with the MSVC toolchain (tauri 2, `rfd` 0.15, `sha2` 0.10,
+  `windows-sys` 0.59); output `src-tauri\target\release\fragcut.exe` (~6.7 MB). `cargo test
+  --release` covers the ActiveUser → SteamID64 conversion, the `loginusers.vdf` parser, the
+  `cs2.exe` pid parser, the `tasklist` CSV parser, the work-folder path layout, the update
+  semver comparison, the release feed parsing (asset with `sha256:` digest, https only), the
+  update archive root finder, the SHA-256 test vector, the WebView2 `pv` check and the apply
+  script (ASCII, paths through environment variables) - 12 tests.
 - Driven through the WebView2 DevTools protocol (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9226`,
   helper `test\ui_cdp_fragcut.mjs` (analyze / render / eval), screenshot helper
   `test\ui_cdp_shot.mjs`).
@@ -235,3 +279,44 @@ elsewhere), re-detects the tool paths instead of keeping stale ones.
   the unit tests, the Rust review (pid tracking from the log line the orchestrator prints) and
   the fact that `cs2.exe` is started by HLAE, not by node; the progress-phase parsing was
   checked against the exact log lines the orchestrator emits.
+- 0.4.0 features (driven through CDP on the 29-round demo, with a stub renderer instead of the
+  real one, so CS2 was not launched; 41/41 checks):
+  - **Trim:** the row's Trim panel opens with *Before 2.0 s* / *After 2.5 s*, *Shorter* enabled
+    and *Longer* disabled at the start, *Reset* disabled. *Before −* gives 1.5 s / 2.5 s, the
+    row goes 18.3 s → 17.8 s and gets the trimmed marker; *After −* twice gives 1.5 s / 1.5 s
+    and 16.8 s; the render request built for that highlight is trimmed only at its ends (first
+    segment `startTick` 28054 → 28086, last segment `endTick` 30623 → 30559, middle segment
+    untouched); *After +* and *Reset* restore 2.0 s / 2.5 s and the original ticks. The
+    tooltip reads "Trimmed: 0.5 s cut from the start, 0.0 s from the end".
+  - **Queue:** adding the current selection with an existing output file shows the *Replace the
+    existing video?* prompt; the job line reads `Mirage · <player> · 5 highlights · 64.9s ·
+    1920×1080`; adding the same output path again is refused before any prompt ("That output
+    file is already in the queue"); *Keep it* leaves the queue unchanged, *Replace* adds the
+    job; a third job with 16 highlights; removing and re-adding works. *Render queue (3)*
+    renders the three jobs in order (stub log: 3 runs, distinct highlight sets 5 / 10 / 16),
+    the sidebar reads *Queue job 1 of 3* … *3 of 3*, the running job is highlighted, the first
+    job's snapshot keeps its trimmed ticks while the untrimmed second job keeps the original
+    ones, and the end toast reads "Queue finished: 3 videos rendered." A failing job shows
+    *Render failed* + the error, opens the log, stops the queue and keeps the job; retrying
+    succeeds ("Queue finished: 1 video rendered."). Cancelling a running job shows *Render
+    cancelled*, unlocks the queue and keeps the job. *Clear queue* hides the section.
+  - **Language:** switching to Русский changes `html.lang`, stores the choice and re-renders
+    the picker (Лог / Настройка / Поиск / Лучшие сначала / Рендерить 5 хайлайтов / В очередь /
+    Рендерить очередь (1) / Очистить очередь / Обрезка / 18.3 с / 01:05 видео / Показано 16 из
+    135 / Все игроки (135) / job line in Russian / Убрать из очереди / the result title
+    "Рендер отменён"); switching back restores English.
+  - **Update (end to end, 17/17 checks, local HTTP feed + scratch bundle):** a feed advertising
+    0.4.1 with a wrong digest shows the banner and dialog with the release notes, waits for the
+    start-up analysis to finish before enabling *Download & install*, then fails with "Update
+    failed: checksum mismatch…" - nothing swapped, staging removed, the app keeps running. With
+    the correct digest and size the dialog shows *Downloading the update…* → *Verifying and
+    preparing…* → *FragCut will close, install 0.4.1 and start again…*; the scratch bundle's
+    files are replaced by the new ones (README.txt, new files, exe + orchestrator present),
+    FragCut restarts (new process, old one gone, staging cleaned) and the banner appears again.
+  - **Signing hook:** tested with a temporary self-signed certificate (PFX + password +
+    timestamp → timestamped signature; thumbprint + `FRAGCUT_SIGN_TIMESTAMP=none` → no
+    timestamp; no certificate → `code signing: skipped`); the certificate was removed afterwards.
+  - **Other demo:** a public CBCS #4 tournament demo (not a Valve matchmaking demo) opens in
+    the UI: de_vertigo 13-6, 19 rounds, 86 highlights, *All players (86)* (the local account is
+    not in the demo), 8 pre-selected, search/filter/sort/quick pick work; its player names
+    include clan tags and symbols.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Download the latest release
+    url: https://github.com/epsylonn/fragcut/releases
+    about: Windows zip, SHA-256 checksums and release notes.
+  - name: Read the README
+    url: https://github.com/epsylonn/fragcut#readme
+    about: Requirements, how it works, command line and known limitations.

@@ -1,0 +1,87 @@
+name: Bug report
+description: Something is not working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do **not** attach match demos or rendered videos: a `.dem` contains every player's SteamID and chat. A log excerpt or a picker screenshot is usually enough.
+
+  - type: input
+    id: version
+    attributes:
+      label: FragCut version
+      description: "Shown at the bottom of the Setup dialog, or in the zip file name."
+      placeholder: "0.4.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Opening or analysing a demo
+        - Highlight picker (search, filter, selection, trim)
+        - Render queue
+        - Rendering (CS2 / HLAE capture)
+        - Encoding or the output video
+        - Updates
+        - Setup / tools
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: "What you saw, including any error message or toast."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: "For example: which demo (source, map, round count), which highlights were ticked, which options."
+      placeholder: |
+        1. Open a demo from ...
+        2. Tick ...
+        3. Click Render
+    validations:
+      required: false
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Render log (optional)
+      description: "For render problems: the Log drawer's Copy button. Remove file paths or names you do not want to share."
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: demo
+    attributes:
+      label: Demo source (optional)
+      description: "Where the demo came from (matchmaking / Premier, tournament platform, ...) and roughly when it was recorded. Do not attach the file."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I did not attach a demo file, video or anything private.
+          required: true

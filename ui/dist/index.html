@@ -29,9 +29,10 @@
     <span class="brand-name">Frag<span class="brand-cut">Cut</span></span>
   </div>
   <div class="topbar-spacer"></div>
-  <button class="tb-btn" id="logBtn" type="button" title="Show the render log">Log</button>
-  <button class="tb-btn" id="toolsBtn" type="button" title="Tools and paths">
-    <span class="dot" id="toolsDot"></span>Setup
+  <button class="tb-btn update" id="updateBtn" type="button" hidden></button>
+  <button class="tb-btn" id="logBtn" type="button" title="Show the render log" data-i18n-title="topbar.logTitle" data-i18n="topbar.log">Log</button>
+  <button class="tb-btn" id="toolsBtn" type="button" title="Tools and paths" data-i18n-title="topbar.setupTitle">
+    <span class="dot" id="toolsDot"></span><span data-i18n="topbar.setup">Setup</span>
   </button>
 </header>
 
@@ -42,10 +43,10 @@
     <div class="view center-view" id="viewEmpty">
       <div class="dropzone" id="dropzone">
         <svg class="dz-mark" aria-hidden="true"><use href="#i-logo"/></svg>
-        <h1>Drop a CS2 demo here</h1>
-        <p class="dz-text">FragCut reads the match, lists every kill and multi-kill, and renders only the highlights you pick.</p>
+        <h1 data-i18n="empty.title">Drop a CS2 demo here</h1>
+        <p class="dz-text" data-i18n="empty.text">FragCut reads the match, lists every kill and multi-kill, and renders only the highlights you pick.</p>
         <div class="dz-actions">
-          <button class="btn primary" id="browseBtn" type="button">Browse for a demo…</button>
+          <button class="btn primary" id="browseBtn" type="button" data-i18n="empty.browse">Browse for a demo…</button>
           <button class="btn ghost" id="reopenBtn" type="button" hidden></button>
         </div>
         <p class="hint mono" id="replaysHint" hidden></p>
@@ -57,23 +58,23 @@
       <div class="analyzing-box">
         <div class="spinner" aria-hidden="true"></div>
         <div>
-          <div class="analyzing-title">Analyzing demo</div>
+          <div class="analyzing-title" data-i18n="analyzing.title">Analyzing demo</div>
           <div class="analyzing-sub mono" id="analyzingName"></div>
         </div>
       </div>
       <div class="indeterminate" aria-hidden="true"><span></span></div>
-      <p class="hint">Reading rounds, kills and weapons. This usually takes a few seconds.</p>
+      <p class="hint" data-i18n="analyzing.hint">Reading rounds, kills and weapons. This usually takes a few seconds.</p>
     </div>
 
     <!-- ================= analysis failed ================= -->
     <div class="view center-view" id="viewError" hidden>
       <div class="error-box">
-        <div class="error-title">Couldn't analyze that demo</div>
+        <div class="error-title" data-i18n="error.title">Couldn't analyze that demo</div>
         <pre class="error-text" id="errorText"></pre>
         <div class="dz-actions">
-          <button class="btn primary" id="errorBrowseBtn" type="button">Choose another demo…</button>
+          <button class="btn primary" id="errorBrowseBtn" type="button" data-i18n="error.browse">Choose another demo…</button>
           <button class="btn ghost" id="errorBackBtn" type="button" hidden>Back</button>
-          <button class="btn ghost" id="errorSetupBtn" type="button" hidden>Open Setup</button>
+          <button class="btn ghost" id="errorSetupBtn" type="button" hidden data-i18n="error.setup">Open Setup</button>
         </div>
       </div>
     </div>
@@ -94,38 +95,38 @@
         </div>
         <div class="match-meta" id="matchMeta"></div>
         <div class="match-spacer"></div>
-        <button class="btn ghost sm" id="changeDemoBtn" type="button">Change demo…</button>
+        <button class="btn ghost sm" id="changeDemoBtn" type="button" data-i18n="picker.changeDemo">Change demo…</button>
       </div>
 
       <div class="picker-bar">
         <div class="search-wrap">
           <svg class="search-ico" aria-hidden="true"><use href="#i-search"/></svg>
-          <input id="search" class="input" type="search" placeholder="Search player, weapon, round, tag" title="Press / to jump here, Esc to clear" autocomplete="off" spellcheck="false" aria-label="Search highlights">
-          <button class="search-clear" id="searchClear" type="button" title="Clear search (Esc)" aria-label="Clear search" hidden>×</button>
+          <input id="search" class="input" type="search" placeholder="Search player, weapon, round, tag" data-i18n-placeholder="picker.searchPlaceholder" title="Press / to jump here, Esc to clear" data-i18n-title="picker.searchTitle" autocomplete="off" spellcheck="false" aria-label="Search highlights" data-i18n-aria="picker.searchAria">
+          <button class="search-clear" id="searchClear" type="button" title="Clear search (Esc)" data-i18n-title="picker.clearSearchTitle" aria-label="Clear search" data-i18n-aria="picker.clearSearchAria" hidden>×</button>
         </div>
-        <select id="playerFilter" class="select" title="Filter by player" aria-label="Filter by player"></select>
-        <div class="seg" id="sortSeg" role="group" aria-label="Sort highlights">
-          <button type="button" data-sort="score" class="on">Best first</button>
-          <button type="button" data-sort="timeline">Timeline</button>
+        <select id="playerFilter" class="select" title="Filter by player" data-i18n-title="picker.playerFilterTitle" aria-label="Filter by player" data-i18n-aria="picker.playerFilterTitle"></select>
+        <div class="seg" id="sortSeg" role="group" aria-label="Sort highlights" data-i18n-aria="picker.sortAria">
+          <button type="button" data-sort="score" class="on" data-i18n="sort.best">Best first</button>
+          <button type="button" data-sort="timeline" data-i18n="sort.timeline">Timeline</button>
         </div>
         <div class="bar-spacer"></div>
-        <button class="btn ghost sm" id="detectBtn" type="button" title="How kills are grouped into highlights">Detection…</button>
+        <button class="btn ghost sm" id="detectBtn" type="button" title="How kills are grouped into highlights" data-i18n-title="picker.detectTitle" data-i18n="picker.detect">Detection…</button>
       </div>
 
       <div class="quick-row">
-        <span class="eyebrow">Quick pick</span>
-        <button class="chip-btn" data-qp="5" type="button">Top 5</button>
-        <button class="chip-btn" data-qp="10" type="button">Top 10</button>
-        <button class="chip-btn" data-qp="20" type="button">Top 20</button>
+        <span class="eyebrow" data-i18n="quick.label">Quick pick</span>
+        <button class="chip-btn" data-qp="5" type="button" data-i18n="quick.top5">Top 5</button>
+        <button class="chip-btn" data-qp="10" type="button" data-i18n="quick.top10">Top 10</button>
+        <button class="chip-btn" data-qp="20" type="button" data-i18n="quick.top20">Top 20</button>
         <span class="vr" aria-hidden="true"></span>
-        <button class="chip-btn" data-qp="all" type="button">All shown</button>
-        <button class="chip-btn" data-qp="none" type="button">Clear</button>
+        <button class="chip-btn" data-qp="all" type="button" data-i18n="quick.all">All shown</button>
+        <button class="chip-btn" data-qp="none" type="button" data-i18n="quick.none">Clear</button>
         <div class="quick-spacer"></div>
         <span class="player-stats" id="playerStats" hidden></span>
         <span class="shown-count" id="shownCount"></span>
       </div>
 
-      <div class="clip-list" id="clipList" role="group" aria-label="Highlights"></div>
+      <div class="clip-list" id="clipList" role="group" aria-label="Highlights" data-i18n-aria="picker.listAria"></div>
       <div class="list-empty" id="listEmpty" hidden></div>
     </div>
 
@@ -135,7 +136,7 @@
   <aside class="sidebar">
     <div class="side-scroll">
       <section class="side-section">
-        <div class="eyebrow">Selection</div>
+        <div class="eyebrow" data-i18n="side.selection">Selection</div>
         <div class="sel-line">
           <span class="sel-num" id="selCount">0</span>
           <span class="sel-label" id="selLabel">highlights selected</span>
@@ -144,20 +145,20 @@
       </section>
 
       <section class="side-section">
-        <div class="eyebrow">Output</div>
+        <div class="eyebrow" data-i18n="side.output">Output</div>
         <fieldset class="plain fields" id="outFields">
 
         <div>
-          <label class="field-label" for="outPath">Save video to</label>
+          <label class="field-label" for="outPath" data-i18n="side.saveTo">Save video to</label>
           <div class="path-row">
             <input id="outPath" class="input mono" type="text" spellcheck="false" placeholder="…\highlights.mp4">
-            <button class="btn ghost sm" id="outBrowse" type="button" title="Choose where to save the video">Browse…</button>
+            <button class="btn ghost sm" id="outBrowse" type="button" title="Choose where to save the video" data-i18n-title="side.browseTitle" data-i18n="side.browse">Browse…</button>
           </div>
         </div>
 
         <div class="field-grid">
           <div>
-            <label class="field-label" for="resSel">Resolution</label>
+            <label class="field-label" for="resSel" data-i18n="side.resolution">Resolution</label>
             <select id="resSel" class="select full">
               <option value="1920x1080">1920 × 1080</option>
               <option value="2560x1440">2560 × 1440</option>
@@ -166,35 +167,44 @@
             </select>
           </div>
           <div>
-            <span class="field-label">Frame rate</span>
-            <div class="seg full" id="fpsSeg" role="group" aria-label="Frame rate">
+            <span class="field-label" data-i18n="side.frameRate">Frame rate</span>
+            <div class="seg full" id="fpsSeg" role="group" aria-label="Frame rate" data-i18n-aria="side.frameRate">
               <button type="button" data-fps="30">30</button>
               <button type="button" data-fps="60" class="on">60</button>
               <button type="button" data-fps="120">120</button>
             </div>
           </div>
         </div>
-        <div class="field-hint">CS2 opens in a window of this size while recording, so 1920 × 1080 covers a 1080p screen.</div>
+        <div class="field-hint" data-i18n="side.resHint">CS2 opens in a window of this size while recording, so 1920 × 1080 covers a 1080p screen.</div>
 
         <div>
-          <span class="field-label">Clip order in the video</span>
-          <div class="seg full" id="orderSeg" role="group" aria-label="Clip order in the video">
-            <button type="button" data-order="timeline" class="on">Timeline</button>
-            <button type="button" data-order="score">Best first</button>
+          <span class="field-label" data-i18n="side.order">Clip order in the video</span>
+          <div class="seg full" id="orderSeg" role="group" aria-label="Clip order in the video" data-i18n-aria="side.order">
+            <button type="button" data-order="timeline" class="on" data-i18n="sort.timeline">Timeline</button>
+            <button type="button" data-order="score" data-i18n="sort.best">Best first</button>
           </div>
         </div>
 
         <label class="toggle">
           <input type="checkbox" id="optAudio" checked>
           <span class="toggle-track"><span class="toggle-thumb"></span></span>
-          <span class="toggle-text">Game audio</span>
+          <span class="toggle-text" data-i18n="side.audio">Game audio</span>
         </label>
         <label class="toggle">
           <input type="checkbox" id="optTrueView" checked>
           <span class="toggle-track"><span class="toggle-thumb"></span></span>
-          <span class="toggle-text">TrueView<span class="toggle-sub">Record the player's real aim instead of the spectator camera</span></span>
+          <span class="toggle-text">TrueView<span class="toggle-sub" data-i18n="side.trueViewSub">Record the player's real aim instead of the spectator camera</span></span>
         </label>
         </fieldset>
+      </section>
+
+      <section class="side-section" id="queueSection" hidden>
+        <div class="eyebrow" data-i18n="side.queue">Queue</div>
+        <div class="queue-list" id="queueList"></div>
+        <div class="queue-actions">
+          <button class="btn ghost sm" id="queueRunBtn" type="button"></button>
+          <button class="btn ghost sm" id="queueClear" type="button" data-i18n="queue.clear">Clear queue</button>
+        </div>
       </section>
     </div>
 
@@ -202,6 +212,7 @@
       <button class="missing-note" id="missingNote" type="button" hidden></button>
 
       <div class="progress" id="progress" hidden>
+        <div class="progress-queue" id="progQueue" hidden></div>
         <div class="progress-head">
           <span id="progTitle">Starting…</span>
           <span class="mono" id="progPct"></span>
@@ -211,12 +222,12 @@
       </div>
 
       <div class="result ok" id="resultOk" hidden>
-        <div class="result-title">Video saved</div>
+        <div class="result-title" data-i18n="result.saved">Video saved</div>
         <div class="result-path mono" id="resultPath"></div>
         <div class="result-meta" id="resultMeta" hidden></div>
         <div class="result-actions">
-          <button class="btn primary sm" id="openVideoBtn" type="button">Open video</button>
-          <button class="btn ghost sm" id="showFolderBtn" type="button">Show in folder</button>
+          <button class="btn primary sm" id="openVideoBtn" type="button" data-i18n="result.openVideo">Open video</button>
+          <button class="btn ghost sm" id="showFolderBtn" type="button" data-i18n="result.showFolder">Show in folder</button>
         </div>
       </div>
 
@@ -224,12 +235,13 @@
         <div class="result-title" id="resultErrTitle">Render failed</div>
         <div class="result-path" id="resultErrText"></div>
         <div class="result-actions">
-          <button class="btn ghost sm" id="showLogBtn" type="button">Show log</button>
-          <button class="btn ghost sm" id="dismissErrBtn" type="button">Dismiss</button>
+          <button class="btn ghost sm" id="showLogBtn" type="button" data-i18n="result.showLog">Show log</button>
+          <button class="btn ghost sm" id="dismissErrBtn" type="button" data-i18n="result.dismiss">Dismiss</button>
         </div>
       </div>
 
       <button class="btn primary big" id="renderBtn" type="button" disabled>Render highlights</button>
+      <button class="btn ghost big" id="queueAddBtn" type="button" hidden></button>
       <button class="btn danger-outline big" id="cancelBtn" type="button" hidden>Cancel render</button>
     </div>
   </aside>
@@ -237,17 +249,17 @@
 
 <section class="log-drawer" id="logDrawer" hidden>
   <div class="log-head">
-    <span class="eyebrow">Render log</span>
+    <span class="eyebrow" data-i18n="log.title">Render log</span>
     <div class="log-spacer"></div>
-    <button class="btn ghost sm" id="copyLog" type="button" title="Copy the log to the clipboard">Copy</button>
-    <button class="btn ghost sm" id="clearLog" type="button">Clear</button>
-    <button class="btn ghost sm" id="closeLog" type="button">Close</button>
+    <button class="btn ghost sm" id="copyLog" type="button" title="Copy the log to the clipboard" data-i18n-title="log.copyTitle" data-i18n="log.copy">Copy</button>
+    <button class="btn ghost sm" id="clearLog" type="button" data-i18n="log.clear">Clear</button>
+    <button class="btn ghost sm" id="closeLog" type="button" data-i18n="log.close">Close</button>
   </div>
   <pre class="log" id="log"></pre>
 </section>
 
 <div class="drop-overlay" id="dropOverlay" hidden>
-  <div class="drop-overlay-inner">Drop the demo to open it</div>
+  <div class="drop-overlay-inner" data-i18n="drop.overlay">Drop the demo to open it</div>
 </div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -270,12 +282,12 @@
 <dialog class="dlg sm" id="closeDialog">
   <form method="dialog" class="dlg-body">
     <div class="dlg-head">
-      <h2>Cancel the render and quit?</h2>
+      <h2 data-i18n="close.title">Cancel the render and quit?</h2>
     </div>
-    <p class="dlg-desc">A render is still running. Closing FragCut stops CS2 and discards the clips recorded so far.</p>
+    <p class="dlg-desc" data-i18n="close.text">A render is still running. Closing FragCut stops CS2 and discards the clips recorded so far.</p>
     <div class="dlg-foot">
-      <button class="btn ghost" value="stay" type="submit">Keep rendering</button>
-      <button class="btn danger-outline" value="quit" type="submit" id="closeQuitBtn">Cancel render &amp; quit</button>
+      <button class="btn ghost" value="stay" type="submit" data-i18n="close.stay">Keep rendering</button>
+      <button class="btn danger-outline" value="quit" type="submit" id="closeQuitBtn" data-i18n="close.quit">Cancel render &amp; quit</button>
     </div>
   </form>
 </dialog>
@@ -284,58 +296,74 @@
 <dialog class="dlg" id="setupDialog">
   <form method="dialog" class="dlg-body">
     <div class="dlg-head">
-      <h2>Setup</h2>
-      <button class="icon-btn" value="close" aria-label="Close" type="submit">×</button>
+      <h2 data-i18n="setup.title">Setup</h2>
+      <button class="icon-btn" value="close" aria-label="Close" data-i18n-aria="setup.closeAria" type="submit">×</button>
     </div>
-    <p class="dlg-desc">FragCut drives these tools. They are found automatically; override a path only if something is missing or you keep it elsewhere.</p>
+    <p class="dlg-desc" data-i18n="setup.desc">FragCut drives these tools. They are found automatically; override a path only if something is missing or you keep it elsewhere.</p>
 
     <div class="tool-row">
       <label for="t_node">Node.js <span class="tool-tag">node.exe</span></label>
       <div class="path-row">
         <input id="t_node" class="input mono" type="text" spellcheck="false" data-tool="node">
-        <button type="button" class="btn ghost sm" data-pick="node">Browse…</button>
+        <button type="button" class="btn ghost sm" data-pick="node" data-i18n="setup.browse">Browse…</button>
       </div>
     </div>
     <div class="tool-row">
-      <label for="t_core">Planner <span class="tool-tag">fragcut-core.exe</span></label>
+      <label for="t_core"><span data-i18n="setup.planner">Planner</span> <span class="tool-tag">fragcut-core.exe</span></label>
       <div class="path-row">
         <input id="t_core" class="input mono" type="text" spellcheck="false" data-tool="core">
-        <button type="button" class="btn ghost sm" data-pick="core">Browse…</button>
+        <button type="button" class="btn ghost sm" data-pick="core" data-i18n="setup.browse">Browse…</button>
       </div>
     </div>
     <div class="tool-row">
-      <label for="t_renderScript">Render script <span class="tool-tag">render.mjs</span></label>
+      <label for="t_renderScript"><span data-i18n="setup.renderScript">Render script</span> <span class="tool-tag">render.mjs</span></label>
       <div class="path-row">
         <input id="t_renderScript" class="input mono" type="text" spellcheck="false" data-tool="renderScript">
-        <button type="button" class="btn ghost sm" data-pick="renderScript">Browse…</button>
+        <button type="button" class="btn ghost sm" data-pick="renderScript" data-i18n="setup.browse">Browse…</button>
       </div>
     </div>
     <div class="tool-row">
       <label for="t_hlae">HLAE <span class="tool-tag">HLAE.exe</span></label>
       <div class="path-row">
         <input id="t_hlae" class="input mono" type="text" spellcheck="false" data-tool="hlae">
-        <button type="button" class="btn ghost sm" data-pick="hlae">Browse…</button>
+        <button type="button" class="btn ghost sm" data-pick="hlae" data-i18n="setup.browse">Browse…</button>
       </div>
     </div>
     <div class="tool-row">
       <label for="t_cs2">Counter-Strike 2 <span class="tool-tag">cs2.exe</span></label>
       <div class="path-row">
         <input id="t_cs2" class="input mono" type="text" spellcheck="false" data-tool="cs2">
-        <button type="button" class="btn ghost sm" data-pick="cs2">Browse…</button>
+        <button type="button" class="btn ghost sm" data-pick="cs2" data-i18n="setup.browse">Browse…</button>
       </div>
     </div>
     <div class="tool-row">
       <label for="t_ffmpeg">FFmpeg <span class="tool-tag">ffmpeg.exe</span></label>
       <div class="path-row">
         <input id="t_ffmpeg" class="input mono" type="text" spellcheck="false" data-tool="ffmpeg">
-        <button type="button" class="btn ghost sm" data-pick="ffmpeg">Browse…</button>
+        <button type="button" class="btn ghost sm" data-pick="ffmpeg" data-i18n="setup.browse">Browse…</button>
+      </div>
+    </div>
+
+    <div class="setup-extra">
+      <div class="setup-row">
+        <label class="field-label" for="langSel" data-i18n="setup.language">Language</label>
+        <select id="langSel" class="select full">
+          <option value="" data-i18n="setup.langSystem">System default</option>
+          <option value="en">English</option>
+          <option value="ru">Русский</option>
+        </select>
+      </div>
+      <div class="about-row">
+        <span class="about-ver mono" id="aboutVersion"></span>
+        <span class="setup-status" id="updateStatus"></span>
+        <button type="button" class="btn ghost sm" id="checkUpdateBtn" data-i18n="setup.checkUpdate">Check for updates</button>
       </div>
     </div>
 
     <div class="dlg-foot">
       <span class="setup-status" id="setupStatus"></span>
-      <button type="button" class="btn ghost" id="autoDetect">Auto-detect</button>
-      <button class="btn primary" value="close" type="submit">Done</button>
+      <button type="button" class="btn ghost" id="autoDetect" data-i18n="setup.autoDetect">Auto-detect</button>
+      <button class="btn primary" value="close" type="submit" data-i18n="setup.done">Done</button>
     </div>
   </form>
 </dialog>
@@ -344,45 +372,68 @@
 <dialog class="dlg" id="detectDialog">
   <form method="dialog" class="dlg-body">
     <div class="dlg-head">
-      <h2>Highlight detection</h2>
-      <button class="icon-btn" id="detectClose" aria-label="Close" type="button">×</button>
+      <h2 data-i18n="detect.title">Highlight detection</h2>
+      <button class="icon-btn" id="detectClose" aria-label="Close" data-i18n-aria="setup.closeAria" type="button">×</button>
     </div>
-    <p class="dlg-desc">How highlights are cut from the demo. Applying re-reads the demo and rebuilds the list.</p>
+    <p class="dlg-desc" data-i18n="detect.desc">How highlights are cut from the demo. Applying re-reads the demo and rebuilds the list.</p>
 
     <div class="field-grid three">
       <div>
-        <label class="field-label" for="d_pre">Pre-roll (s)</label>
+        <label class="field-label" for="d_pre" data-i18n="detect.pre">Pre-roll (s)</label>
         <input id="d_pre" class="input mono" type="number" min="0.5" max="15" step="0.5">
       </div>
       <div>
-        <label class="field-label" for="d_post">Post-roll (s)</label>
+        <label class="field-label" for="d_post" data-i18n="detect.post">Post-roll (s)</label>
         <input id="d_post" class="input mono" type="number" min="0.5" max="15" step="0.5">
       </div>
       <div>
-        <label class="field-label" for="d_skip">Skip pauses over (s)</label>
+        <label class="field-label" for="d_skip" data-i18n="detect.skip">Skip pauses over (s)</label>
         <input id="d_skip" class="input mono" type="number" min="0" max="30" step="0.5">
       </div>
     </div>
-    <p class="hint">A highlight is one player's kills in one round, so it matches the match stats (2K, 3K, 4K, ACE). When two kills are far apart, the pause between them is cut out: the video plays the post-roll after one kill, then jumps straight to the pre-roll before the next. Skip pauses over is the longest dead time that is kept in (0 keeps the whole round continuous).</p>
+    <p class="hint" data-i18n="detect.hint">A highlight is one player's kills in one round, so it matches the match stats (2K, 3K, 4K, ACE). When two kills are far apart, the pause between them is cut out: the video plays the post-roll after one kill, then jumps straight to the pre-roll before the next. Skip pauses over is the longest dead time that is kept in (0 keeps the whole round continuous).</p>
 
     <label class="toggle">
       <input type="checkbox" id="d_deaths">
       <span class="toggle-track"><span class="toggle-thumb"></span></span>
-      <span class="toggle-text">Include deaths<span class="toggle-sub">Add a victim-POV highlight for every death</span></span>
+      <span class="toggle-text"><span data-i18n="detect.deaths">Include deaths</span><span class="toggle-sub" data-i18n="detect.deathsSub">Add a victim-POV highlight for every death</span></span>
     </label>
     <label class="toggle">
       <input type="checkbox" id="d_tk">
       <span class="toggle-track"><span class="toggle-thumb"></span></span>
-      <span class="toggle-text">Include team kills</span>
+      <span class="toggle-text" data-i18n="detect.teamkills">Include team kills</span>
     </label>
 
     <div class="dlg-foot">
-      <button type="button" class="btn ghost" id="detectReset">Reset defaults</button>
-      <button type="submit" class="btn primary" id="detectApply">Apply &amp; re-analyze</button>
+      <button type="button" class="btn ghost" id="detectReset" data-i18n="detect.reset">Reset defaults</button>
+      <button type="submit" class="btn primary" id="detectApply" data-i18n="detect.apply">Apply &amp; re-analyze</button>
     </div>
   </form>
 </dialog>
 
+<!-- ================= update dialog ================= -->
+<dialog class="dlg sm" id="updateDialog">
+  <div class="dlg-body">
+    <div class="dlg-head">
+      <h2 id="updateTitle">Update available</h2>
+      <button class="icon-btn" id="updateClose" type="button" aria-label="Close" data-i18n-aria="setup.closeAria">×</button>
+    </div>
+    <p class="dlg-desc" id="updateDesc"></p>
+    <pre class="update-notes" id="updateNotes" hidden></pre>
+    <div class="update-progress" id="updateProgress" hidden>
+      <div class="bar indet"><span></span></div>
+      <div class="progress-sub" id="updateProgressText"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn ghost sm" id="updatePageBtn" type="button" data-i18n="update.releasePage">Release page</button>
+      <span class="setup-status" id="updateDlgState"></span>
+      <button class="btn ghost" id="updateLaterBtn" type="button" data-i18n="update.later">Later</button>
+      <button class="btn primary" id="updateInstallBtn" type="button" data-i18n="update.install">Download &amp; install</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
