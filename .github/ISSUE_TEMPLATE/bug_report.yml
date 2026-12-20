@@ -12,7 +12,7 @@ body:
     attributes:
       label: FragCut version
       description: "Shown at the bottom of the Setup dialog, or in the zip file name."
-      placeholder: "0.4.0"
+      placeholder: "0.4.1"
     validations:
       required: true
 

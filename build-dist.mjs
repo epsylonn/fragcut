@@ -44,7 +44,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // <repo> (the git repository root)
 const PARENT = path.dirname(HERE);
 const IS_WIN = process.platform === 'win32';
@@ -309,154 +309,41 @@ signDist();
 // 4. README + notices
 // ---------------------------------------------------------------------------
 
-const readme = `FragCut ${VERSION} - CS2 demo highlight editor (Windows x64)
-=========================================================
+const readme = `FragCut ${VERSION}
+${'='.repeat(8 + VERSION.length)}
 
-Turns a Counter-Strike 2 match demo (.dem) into an mp4 of the highlights you
-pick: in-eye POV of the player, smooth tick-locked capture, game audio,
-TrueView (the player's real aim instead of the spectator camera).
+Turns a Counter-Strike 2 demo into an mp4 of the highlights you pick.
 
-Quick start
------------
-1. Make sure Steam is running and logged in, and Counter-Strike 2 is installed.
-   The demo must come from a CS2 version compatible with your installed game
-   (recent match demos; older demos are rejected by CS2 itself).
-2. Run fragcut.exe.
-3. Drop the .dem file on the window, or click "Browse for a demo...".
-   FragCut reads the match (a few seconds) and lists every kill and multi-kill
-   as a highlight.
-4. Pick the highlights you want:
-     - click a row to tick / untick it;
-     - the player list starts on your own Steam account ("... you") when it is
-       in the demo; the tally next to it shows your 2K/3K/4K/ACE count;
-     - search (press / to jump there) by player, victim, weapon, round ("r4",
-       "round 4") or tag: ace, 3k, multi, hs, no-scope, wallbang, smoke, blind,
-       air, opening, trade; or filter by player;
-     - sort the list "Best first" (multi-kills, opening and trade kills,
-       headshots, no-scopes, wallbangs first) or "Timeline";
-     - use Quick pick: Top 5 / Top 10 / Top 20, All shown, Clear;
-     - "Trim" on a row opens a small panel that cuts seconds off the start
-       ("Before") or the end ("After") of that highlight in 0.5 s steps. The
-       cut never reaches into the kills: at least 0.5 s before the first kill
-       and after the last kill always stay.
-   The 8 best highlights of the current player filter are ticked by default.
-5. On the right choose where to save, the resolution, frame rate (30/60/120),
-   the clip order in the video, game audio and TrueView. Then click
-   "Render N highlights".
-6. CS2 starts by itself, plays the chosen clips and closes. When it is done,
-   click "Open video" or "Show in folder".
-7. Render queue: to make several videos in one session, set the output file
-   and click "Add to queue" instead of "Render N highlights". Every queued job
-   keeps the selection, trims, output file and video settings it had when it
-   was added, so the list can be edited while jobs wait. "Render queue (N)"
-   renders the jobs one after another; if a job fails or is cancelled the
-   queue stops and keeps the remaining jobs so they can be retried.
+Run fragcut.exe, drop a .dem on the window, tick the highlights, pick where to
+save and click Render. CS2 starts by itself, fast-forwards through the clips
+and closes again. The CS2 window jumps around while recording - that's normal,
+frames are captured once per demo tick and the video is assembled afterwards.
+Only the mp4 matters.
 
-During recording the CS2 window plays fast-forward and jumps between clips.
-That is expected: frames are captured one per demo tick and the mp4 is built
-from those frames at the correct speed. Only the mp4 matters.
+You need Steam logged in, Counter-Strike 2 installed and the WebView2 runtime
+(already on Windows 11; FragCut says so if it is missing). The demo has to
+match your CS2 version - CS2 rejects old demos itself.
 
-Highlight detection
--------------------
-A highlight is one player's kills in one round - the unit the game counts as
-a multi-kill (2K, 3K, 4K, ACE) - so it matches the match stats. When two kills
-of a highlight are far apart, the pause between them is cut out: the video
-plays the post-roll after one kill and jumps straight to the pre-roll before
-the next. Rows with jump cuts show the total length of their parts and
-"N jump cuts" under the duration, and the kill list is split by a tick where
-the video jumps.
-"Detection..." (above the list) controls pre-roll and post-roll (extra seconds
-before the first and after the last kill, and around every jump cut), how long
-a pause may be before it is cut ("Skip pauses over" - 0 keeps the whole round
-continuous), and whether deaths (victim POV) and team kills are listed.
-Applying re-reads the demo and rebuilds the list.
+A highlight is one player's kills in one round (2K/3K/4K/ACE), same as the
+match stats. Long pauses between kills are cut automatically. "Detection..."
+sets pre-roll, post-roll and how long a pause can be before it is cut. "Trim"
+on a row shortens its start or end. "Add to queue" saves the current picks as
+another video; "Render queue (N)" renders them one after another. Setup has
+the language (English/Russian), the tool paths and "Check for updates".
 
-Language
---------
-The interface follows the Windows display language: English or Russian. It
-can be changed at any time under "Setup" -> Language ("System" follows Windows).
+The build is not code-signed, so SmartScreen may warn on first run ("More
+info" -> "Run anyway"). The SHA-256 of the zip is on the release page.
 
-Updates
--------
-FragCut reads the public release list at
-https://github.com/epsylonn/fragcut/releases shortly after it starts (and on
-demand under "Setup" -> "Check for updates"). When a newer version exists, an
-"Update to X.Y.Z" button appears in the top bar. It shows the release notes;
-"Download and install" fetches the release zip, checks its SHA-256 against the
-one published in the release, then copies the new bundle over the FragCut
-folder and restarts FragCut. Settings and videos are untouched. Self-update
-only works in the portable FragCut folder (fragcut.exe next to orchestrator\),
-not when fragcut.exe was copied somewhere on its own. If FragCut is in a
-folder your user cannot
-write to (for example C:\Program Files), start it as administrator to update
-or unpack the new zip over it by hand. The check only reads the public
-release list - nothing is uploaded and no account is involved.
+Files:
+  fragcut.exe               the app
+  core\\fragcut-core.exe     demo parser and highlight planner (Go)
+  orchestrator\\             render pipeline (Node.js)
+  runtime\\node.exe          Node.js ${runtimeInfo.node ? runtimeInfo.node.version : '(not bundled)'}
+  tools\\hlae\\              upstream HLAE 2.193.2 (MIT)
+  tools\\ffmpeg\\ffmpeg.exe  FFmpeg ${runtimeInfo.ffmpeg ? runtimeInfo.ffmpeg.version.replace(/^ffmpeg version /, '').split(/[ -]/)[0] : '(not bundled)'} (GPLv3)
+  THIRD-PARTY-NOTICES.txt   licenses of the bundled tools
 
-What is in this folder
-----------------------
-  fragcut.exe                  desktop UI (Tauri v2, WebView2)
-  core\\fragcut-core.exe        demo parser + highlight planner (Go)
-  orchestrator\\render.mjs      render pipeline driver (Node.js)
-  orchestrator\\hlae-script.mjs generates the HLAE mirv_script
-  runtime\\node.exe             bundled Node.js ${runtimeInfo.node ? runtimeInfo.node.version : '(not bundled)'}
-  tools\\hlae\\                  upstream HLAE 2.193.2 (MIT) - game hook + frame capture
-  tools\\ffmpeg\\ffmpeg.exe      FFmpeg ${runtimeInfo.ffmpeg ? runtimeInfo.ffmpeg.version.replace(/^ffmpeg version /, '').split(' ')[0] : '(not bundled)'} - encodes H.264/AAC mp4
-  THIRD-PARTY-NOTICES.txt      licenses of the bundled tools
-
-Requirements
-------------
-- Windows 10/11 x64 with the Microsoft Edge WebView2 runtime (preinstalled
-  on Windows 11 and up-to-date Windows 10; the UI window needs it). If it is
-  missing, FragCut says so at startup and opens the Microsoft download page.
-- Steam (logged in) and Counter-Strike 2 installed. CS2 is found automatically
-  in the common Steam library folders; otherwise set the path under Setup.
-- A GPU/driver able to run CS2. HLAE injects into cs2.exe the same way it does
-  when used directly; some antivirus products may ask about it.
-- Release builds may be code-signed by the publisher. If a build is not
-  signed, SmartScreen may show a warning on first run ("More info" -> "Run
-  anyway"); the SHA-256 of the release zip is listed on the releases page.
-
-Command line (optional)
------------------------
-The UI only wraps the Node orchestrator; it can be used directly:
-
-  runtime\\node.exe orchestrator\\render.mjs --demo match.dem --out out.mp4 ^
-      [--core core\\fragcut-core.exe] [--hlae tools\\hlae\\HLAE.exe] ^
-      [--cs2 <cs2.exe>] [--ffmpeg tools\\ffmpeg\\ffmpeg.exe] ^
-      [--width 1920 --height 1080 --fps 60 --max-clips 8] ^
-      [--pre-seconds 2 --post-seconds 2.5 --skip-gap-seconds 1.5] ^
-      [--weapons awp,knife] [--min-kills 2] [--sort timeline|score] ^
-      [--include-deaths] [--include-teamkills] [--no-audio] [--no-trueview] ^
-      [--keep] [--dry-run] [--plan-only]
-
-  runtime\\node.exe orchestrator\\render.mjs --plan my-plan.json --out out.mp4
-  core\\fragcut-core.exe plan --demo match.dem --max-clips 0 > my-plan.json
-
-The plan JSON lists every candidate highlight with its tick range, POV player
-and per-kill details. A highlight with jump cuts is several clips that share
-"highlightId" (part 1..N, rendered in order); edit the list (keep the parts of
-the highlights you want) and pass it back with --plan to render exactly those.
-
-  runtime\\node.exe orchestrator\\render.mjs --help
-
-Troubleshooting
----------------
-- "Steam is not running": start Steam and log in first.
-- "Counter-Strike 2 is already running": close CS2 first - the capture starts
-  its own instance, which cannot run next to the one you already have open.
-- If CS2 hangs during a render: after 60 seconds without a new frame FragCut
-  kills the frozen game and still builds the video from the clips recorded so
-  far (the log shows a warning and marks the cut-off clip PARTIAL). Render the
-  missing highlights again - closing other heavy apps or updating the GPU
-  driver usually prevents the hang.
-- "NETWORK_DISCONNECT_REPLAY_INCOMPATIBLE": the demo was recorded by an older
-  CS2 version than the one installed; use a newer demo.
-- No highlights listed: the demo may contain no kills, or deaths/team kills
-  are switched off under "Detection...".
-- Tool paths can be inspected or changed under "Setup" in the UI (green dot =
-  everything found, amber dot = something is missing).
-- The render log ("Log" in the top bar) shows the full output of the render
-  pipeline and is opened automatically when a render fails.
+Command line: runtime\\node.exe orchestrator\\render.mjs --help
 `;
 fs.writeFileSync(path.join(OUT, 'README.txt'), readme, 'utf8');
 
@@ -532,7 +419,11 @@ if (DO_ZIP) {
   const zipPath = path.join(path.dirname(OUT), path.basename(OUT) + `-${VERSION}-win64.zip`);
   if (fs.existsSync(zipPath)) fs.rmSync(zipPath);
   log('zipping -> ' + zipPath);
-  let r = run('tar.exe', ['-a', '-c', '-f', zipPath, '-C', path.dirname(OUT), path.basename(OUT)], { capture: true });
+  // System32 tar.exe is bsdtar (reads/writes zip); a GNU tar on PATH may not.
+  const zargs = ['-a', '-c', '-f', zipPath, '-C', path.dirname(OUT), path.basename(OUT)];
+  const sysTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  let r = isFile(sysTar) ? run(sysTar, zargs, { capture: true }) : { ok: false };
+  if (!r.ok || !isFile(zipPath)) r = run('tar.exe', zargs, { capture: true });
   if (!r.ok || !isFile(zipPath)) {
     r = run('powershell.exe', ['-NoProfile', '-Command', `Compress-Archive -Path '${OUT}' -DestinationPath '${zipPath}' -Force`], { capture: true });
   }

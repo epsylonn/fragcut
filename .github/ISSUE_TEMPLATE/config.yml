@@ -5,4 +5,4 @@ contact_links:
     about: Windows zip, SHA-256 checksums and release notes.
   - name: Read the README
     url: https://github.com/epsylonn/fragcut#readme
-    about: Requirements, how it works, command line and known limitations.
+    about: How to download and build it, and what to know before you run it.

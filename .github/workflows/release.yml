@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      GOPROXY: https://proxy.golang.org,direct
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check versions match the tag
+        run: node .github/release.mjs check ${{ github.ref_name }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Core - vet and unit tests
+        working-directory: core
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Orchestrator - self test (mock HLAE, no game)
+        run: node orchestrator/test/selftest.mjs
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui/src-tauri
+
+      - name: UI - unit tests
+        working-directory: ui/src-tauri
+        run: cargo test --release
+
+      - name: Fetch pinned tools (HLAE, Node.js, FFmpeg)
+        run: node fetch-tools.mjs
+
+      - name: Build bundle and zip
+        run: node build-dist.mjs --zip
+
+      - name: Write release notes
+        run: node .github/release.mjs notes ${{ github.ref_name }} dist/release-notes.md
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          zip="dist/fragcut-$ver-win64.zip"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file dist/release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" --title "FragCut $ver" --notes-file dist/release-notes.md --verify-tag --latest
+          fi
