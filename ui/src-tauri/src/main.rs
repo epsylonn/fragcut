@@ -28,6 +28,15 @@ struct RenderState {
     child: Mutex<Option<Child>>,
     running: AtomicBool,
     cancelled: AtomicBool,
+    /// cs2.exe processes started by the current render (parsed from the
+    /// orchestrator log). HLAE only launches cs2.exe and exits, so cs2 is not
+    /// in node's process tree and has to be stopped by pid when cancelling.
+    cs2_pids: Mutex<Vec<u32>>,
+    /// cs2.exe processes that were already running before the render started.
+    preexisting_cs2: Mutex<Vec<u32>>,
+    /// Work folder of the current render (`<out>.fragcut-work`); removed when
+    /// the user cancels so no multi-GB takes folder is left behind.
+    work_dir: Mutex<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -80,6 +89,129 @@ fn hide_window(cmd: &mut Command) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// processes started by a render
+// ---------------------------------------------------------------------------
+
+/// `[render] cs2.exe started (pid 26136)` -> Some(26136).
+fn parse_cs2_pid(line: &str) -> Option<u32> {
+    let rest = line.split("cs2.exe started (pid ").nth(1)?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u32>().ok()
+}
+
+/// Pids from `tasklist /FO CSV /NH` output (`"cs2.exe","26136","Console",...`).
+fn parse_tasklist_csv(text: &str, image: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if !t.starts_with('"') {
+            continue;
+        }
+        let mut cols = t.split("\",\"");
+        let name = cols.next().unwrap_or("").trim_start_matches('"');
+        let pid = cols.next().unwrap_or("").trim_matches('"');
+        if name.eq_ignore_ascii_case(image) {
+            if let Ok(p) = pid.parse::<u32>() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+fn list_pids(image: &str) -> Vec<u32> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let mut cmd = Command::new("tasklist");
+    cmd.args(["/FI", &format!("IMAGENAME eq {image}"), "/FO", "CSV", "/NH"]);
+    hide_window(&mut cmd);
+    match cmd.output() {
+        Ok(o) => parse_tasklist_csv(&String::from_utf8_lossy(&o.stdout), image),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn kill_pid_tree(pid: u32) {
+    if !cfg!(windows) {
+        return;
+    }
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+    hide_window(&mut cmd);
+    let _ = cmd.status();
+}
+
+/// Work folder the orchestrator uses for a render to `out`:
+/// `<dir>\<name without extension>.fragcut-work` (see render.mjs main()).
+fn work_dir_for(out: &str) -> PathBuf {
+    let p = Path::new(out.trim());
+    let parent = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    parent.join(format!("{stem}.fragcut-work"))
+}
+
+fn remove_dir_retry(path: &Path) {
+    for _ in 0..20 {
+        if !path.exists() {
+            return;
+        }
+        match std::fs::remove_dir_all(path) {
+            Ok(_) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => thread::sleep(Duration::from_millis(200)),
+        }
+    }
+}
+
+/// Stops the cs2.exe processes started by the current render. With `sweep`,
+/// any cs2.exe that is not in the pre-existing set is stopped too (covers a
+/// cancel that lands before the pid line reached the log pump).
+fn stop_cs2(state: &RenderState, sweep: bool) {
+    let pre = state.preexisting_cs2.lock().map(|g| g.clone()).unwrap_or_default();
+    let mut pids = state.cs2_pids.lock().map(|g| g.clone()).unwrap_or_default();
+    if sweep {
+        for p in list_pids("cs2.exe") {
+            if !pre.contains(&p) && !pids.contains(&p) {
+                pids.push(p);
+            }
+        }
+    }
+    for p in pids {
+        kill_pid_tree(p);
+    }
+}
+
+/// Only one FragCut may run at a time: two instances would share the temp plan
+/// file and could start two CS2 captures. A second launch brings the existing
+/// window to the front and exits.
+#[cfg(windows)]
+fn acquire_single_instance() -> bool {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    let name: Vec<u16> = "Local\\FragCut-Desktop-SingleInstance".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if h.is_null() {
+            return true; // cannot tell - let it run
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let title: Vec<u16> = "FragCut".encode_utf16().chain(std::iter::once(0)).collect();
+            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            }
+            return false;
+        }
+        // The handle is intentionally kept until the process exits (raw pointer,
+        // no destructor): the mutex is released by the OS when FragCut quits.
+        true
     }
 }
 
@@ -467,6 +599,24 @@ fn open_file(path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PathInfo {
+    file: bool,
+    dir: bool,
+    parent_dir: bool,
+}
+
+/// Lets the UI check a path before acting on it: warn before overwriting an
+/// existing video, reject a folder as the output path, and flag tool paths
+/// that do not exist in the Setup dialog.
+#[tauri::command]
+fn path_info(path: String) -> PathInfo {
+    let p = PathBuf::from(path.trim());
+    let parent_dir = p.parent().map(|d| !d.as_os_str().is_empty() && d.is_dir()).unwrap_or(false);
+    PathInfo { file: p.is_file(), dir: p.is_dir(), parent_dir }
+}
+
 /// Puts plain text on the Windows clipboard. Done in Rust because the WebView2
 /// `navigator.clipboard` API pops up a native permission dialog.
 #[cfg(windows)]
@@ -684,6 +834,13 @@ fn pump<R: Read + Send + 'static>(app: AppHandle, reader: R, stream: &'static st
         for line in br.lines() {
             match line {
                 Ok(l) => {
+                    if let Some(pid) = parse_cs2_pid(&l) {
+                        let st = app.state::<RenderState>();
+                        let mut g = st.cs2_pids.lock().unwrap_or_else(|e| e.into_inner());
+                        if !g.contains(&pid) {
+                            g.push(pid);
+                        }
+                    }
                     let _ = app.emit("render-log", LogLine { stream, line: l });
                 }
                 Err(_) => break,
@@ -722,10 +879,21 @@ fn start_render(app: AppHandle, state: State<RenderState>, req: RenderRequest) -
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("A render is already running.".into());
     }
+    // Remember what this run is about to start so a cancel or a quit can stop
+    // cs2.exe (not a child of node) and remove the work folder.
+    if let Ok(mut g) = state.preexisting_cs2.lock() {
+        *g = list_pids("cs2.exe");
+    }
+    if let Ok(mut g) = state.cs2_pids.lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = state.work_dir.lock() {
+        *g = work_dir_for(&req.out).to_string_lossy().to_string();
+    }
 
     // Write the picked-clip plan to a temp file the orchestrator reads with --plan.
     let plan_dir = std::env::temp_dir().join("fragcut");
-    let plan_path = plan_dir.join("render-plan.json");
+    let plan_path = plan_dir.join(format!("render-plan-{}.json", std::process::id()));
     let write_res = std::fs::create_dir_all(&plan_dir)
         .and_then(|_| serde_json::to_vec_pretty(&req.plan).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
         .and_then(|bytes| std::fs::write(&plan_path, bytes));
@@ -796,6 +964,26 @@ fn start_render(app: AppHandle, state: State<RenderState>, req: RenderRequest) -
             // Give the log pump threads a moment to drain the last lines.
             thread::sleep(Duration::from_millis(200));
             let cancelled = st.cancelled.load(Ordering::SeqCst);
+            // cs2.exe is started by HLAE, which exits right away, so cs2 is not
+            // in node's process tree: stop whatever this run started that is
+            // still alive (cancelling node alone would leave the game running).
+            stop_cs2(&st, cancelled);
+            if cancelled {
+                let wd = st.work_dir.lock().map(|g| g.clone()).unwrap_or_default();
+                if !wd.is_empty() {
+                    let p = PathBuf::from(&wd);
+                    if p.exists() {
+                        thread::sleep(Duration::from_millis(300));
+                        remove_dir_retry(&p);
+                    }
+                    let line = if p.exists() {
+                        format!("[fragcut] render cancelled: stopped cs2.exe, but could not remove {}", wd)
+                    } else {
+                        format!("[fragcut] render cancelled: stopped cs2.exe and removed {}", wd)
+                    };
+                    let _ = app_handle.emit("render-log", LogLine { stream: "app", line });
+                }
+            }
             st.running.store(false, Ordering::SeqCst);
             let payload = match res {
                 Ok(status) => {
@@ -822,31 +1010,66 @@ fn start_render(app: AppHandle, state: State<RenderState>, req: RenderRequest) -
     Ok(())
 }
 
+/// Kills node (and its children) plus every cs2.exe the render started. The
+/// watcher thread then removes the work folder and emits `render-done`.
 #[tauri::command]
 fn cancel_render(state: State<RenderState>) -> bool {
-    let mut guard = match state.child.lock() {
-        Ok(g) => g,
-        Err(_) => return false,
-    };
-    if let Some(child) = guard.as_mut() {
-        state.cancelled.store(true, Ordering::SeqCst);
-        let pid = child.id();
-        #[cfg(windows)]
-        {
-            let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+    let pid = {
+        let mut guard = match state.child.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        match guard.as_mut() {
+            Some(child) => {
+                state.cancelled.store(true, Ordering::SeqCst);
+                child.id()
+            }
+            None => return false,
         }
+    };
+    #[cfg(windows)]
+    kill_pid_tree(pid);
+    #[cfg(not(windows))]
+    {
+        if let Ok(mut g) = state.child.lock() {
+            if let Some(c) = g.as_mut() {
+                let _ = c.kill();
+            }
+        }
+    }
+    stop_cs2(&state, true);
+    true
+}
+
+/// Called from the "Cancel render & quit" dialog when the window is closed
+/// during a render: stops the render (node, cs2.exe), removes the work folder
+/// and exits.
+#[tauri::command]
+fn quit_app(app: AppHandle, state: State<RenderState>) {
+    state.cancelled.store(true, Ordering::SeqCst);
+    let pid = state.child.lock().ok().and_then(|mut g| g.as_mut().map(|c| c.id()));
+    if let Some(pid) = pid {
+        #[cfg(windows)]
+        kill_pid_tree(pid);
         #[cfg(not(windows))]
         {
-            let _ = child.kill();
+            if let Ok(mut g) = state.child.lock() {
+                if let Some(c) = g.as_mut() {
+                    let _ = c.kill();
+                }
+            }
         }
-        true
-    } else {
-        false
+        stop_cs2(&state, true);
+        let wd = state.work_dir.lock().map(|g| g.clone()).unwrap_or_default();
+        if !wd.is_empty() {
+            let p = PathBuf::from(&wd);
+            if p.exists() {
+                thread::sleep(Duration::from_millis(300));
+                remove_dir_retry(&p);
+            }
+        }
     }
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -855,16 +1078,33 @@ fn is_running(state: State<RenderState>) -> bool {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if !acquire_single_instance() {
+        return;
+    }
     tauri::Builder::default()
         .manage(RenderState::default())
+        .on_window_event(|window, event| {
+            // Closing the window while a render is running would leave node and
+            // cs2.exe behind; ask the UI first ("Cancel render & quit?").
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let running = window.state::<RenderState>().running.load(Ordering::SeqCst);
+                if running {
+                    api.prevent_close();
+                    let _ = window.emit("close-requested", ());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             detect_tools,
             pick_file,
             open_path,
             open_file,
+            path_info,
             analyze_demo,
             start_render,
             cancel_render,
+            quit_app,
             copy_text,
             is_running
         ])
@@ -889,5 +1129,28 @@ mod tests {
         let vdf = "\"users\"\n{\n\t\"76561198000000002\"\n\t{\n\t\t\"AccountName\"\t\t\"old\"\n\t\t\"MostRecent\"\t\t\"0\"\n\t}\n\t\"76561198012345678\"\n\t{\n\t\t\"AccountName\"\t\t\"me\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n}\n";
         assert_eq!(steam_id_from_loginusers(vdf).as_deref(), Some("76561198012345678"));
         assert_eq!(steam_id_from_loginusers("\"users\"\n{\n}\n"), None);
+    }
+
+    #[test]
+    fn cs2_pid_is_read_from_the_render_log() {
+        assert_eq!(parse_cs2_pid("[render] cs2.exe started (pid 26136)"), Some(26136));
+        assert_eq!(parse_cs2_pid("[render]   ...waiting for cs2.exe to finish: 96s elapsed, 1 cs2 process(es), 915 frames recorded"), None);
+        assert_eq!(parse_cs2_pid("[render] cs2.exe started (pid )"), None);
+        assert_eq!(parse_cs2_pid(""), None);
+    }
+
+    #[test]
+    fn tasklist_csv_lists_only_the_requested_image() {
+        let csv = "\"cs2.exe\",\"26136\",\"Console\",\"1\",\"1,234,567 K\"\r\n\"hlae.exe\",\"42\",\"Console\",\"1\",\"9,000 K\"\r\n\"CS2.EXE\",\"777\",\"Console\",\"1\",\"1 K\"\r\nINFO: No tasks are running which match the specified criteria.\r\n";
+        assert_eq!(parse_tasklist_csv(csv, "cs2.exe"), vec![26136, 777]);
+        assert_eq!(parse_tasklist_csv("INFO: No tasks are running which match the specified criteria.\r\n", "cs2.exe"), Vec::<u32>::new());
+        assert_eq!(parse_tasklist_csv("", "cs2.exe"), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn work_dir_matches_the_orchestrator_layout() {
+        assert_eq!(work_dir_for(r"C:\Users\me\Videos\demo-highlights.mp4"), PathBuf::from(r"C:\Users\me\Videos\demo-highlights.fragcut-work"));
+        assert_eq!(work_dir_for(r"C:\out\a.b.mp4"), PathBuf::from(r"C:\out\a.b.fragcut-work"));
+        assert_eq!(work_dir_for(r"D:\clips\noext"), PathBuf::from(r"D:\clips\noext.fragcut-work"));
     }
 }

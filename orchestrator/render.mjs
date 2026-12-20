@@ -733,20 +733,37 @@ function collectTakeAudio(cs2, consoleMtimeBefore, clips, takesDir) {
 
 function concatClips(ffmpeg, clipFiles, outFile, workDir) {
   if (clipFiles.length === 0) throw new Error('no clips were encoded');
+  // Build the video among the work files, then move it into place in one step:
+  // a cancelled or failed run never leaves a half-written video at outFile and
+  // an existing file there is only replaced once the new one is complete.
+  const tmpOut = path.join(workDir, 'final.mp4');
+  try { fs.rmSync(tmpOut, { force: true }); } catch {}
   if (clipFiles.length === 1) {
-    fs.copyFileSync(clipFiles[0], outFile);
-    return;
+    fs.copyFileSync(clipFiles[0], tmpOut);
+  } else {
+    const listFile = path.join(workDir, 'concat.txt');
+    const lines = clipFiles.map((f) => `file '${path.resolve(f).replace(/\\/g, '/').replace(/'/g, "'\\''")}'`);
+    fs.writeFileSync(listFile, lines.join('\n') + '\n', 'utf8');
+    const r = runSync(
+      ffmpeg,
+      ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', tmpOut],
+      { maxBuffer: 16 * 1024 * 1024 },
+    );
+    if (r.error) throw new Error(`ffmpeg concat failed to start: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`ffmpeg concat exit ${r.status}: ${(r.stderr || '').trim().slice(0, 500)}`);
   }
-  const listFile = path.join(workDir, 'concat.txt');
-  const lines = clipFiles.map((f) => `file '${path.resolve(f).replace(/\\/g, '/').replace(/'/g, "'\\''")}'`);
-  fs.writeFileSync(listFile, lines.join('\n') + '\n', 'utf8');
-  const r = runSync(
-    ffmpeg,
-    ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', outFile],
-    { maxBuffer: 16 * 1024 * 1024 },
-  );
-  if (r.error) throw new Error(`ffmpeg concat failed to start: ${r.error.message}`);
-  if (r.status !== 0) throw new Error(`ffmpeg concat exit ${r.status}: ${(r.stderr || '').trim().slice(0, 500)}`);
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  try {
+    fs.renameSync(tmpOut, outFile);
+  } catch (err) {
+    if (err.code === 'EXDEV') {
+      fs.copyFileSync(tmpOut, outFile);
+      fs.rmSync(tmpOut, { force: true });
+      return;
+    }
+    const why = err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES' ? 'the file is open in another program' : err.message;
+    throw new Error(`cannot write ${outFile}: ${why}`);
+  }
 }
 
 // ---------------------------------------------------------------------------

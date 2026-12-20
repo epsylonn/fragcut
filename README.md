@@ -22,9 +22,12 @@ Windows 10/11 x64 · free and open source (MIT) · no account, no telemetry, no 
   before it is cut (default 1.5 s, 0 keeps the whole round continuous).
 - **A picker built for choosing clips.** The player list starts on your own Steam account
   (marked *· you*) when it is in the demo and shows that player's 2K/3K/4K/ACE tally next to it;
-  the 8 best highlights of the current player are ticked by default. Search (press `/`, `Esc`
-  clears) by player, victim, weapon, round (`r4`, `round 4`) or tag (`ace`, `3k`, `multi`, `hs`,
-  `no-scope`, `wallbang`, `smoke`, `blind`, `air`, `opening`, `trade`), filter by player, sort by
+  the 8 best highlights of the current player are ticked by default. Search (press `/` to jump
+  there; the × in the box or `Esc` clears) by player, victim, weapon, round (`r4`, `round 4`) or
+  tag (`ace`, `3k`, `multi`, `hs`, `no-scope`, `wallbang`, `smoke`, `blind`, `air`, `opening`,
+  `trade`). Words match at the start of a word, so `r1` finds round 1 only (not rounds 10-19)
+  and `nigh` still finds `NightOwl`; when nothing matches, the list says why - for example
+  that other players have matches - and offers a one-click *Search all players*. Filter by player, sort by
   timeline or best first (multi-kills, opening and trade kills, headshots, no-scopes, wallbangs
   first), quick picks Top 5 / 10 / 20, tick any row, hover for the kill list and per-kill
   details. Rows carry tags (`4K`, `Opening`, `Trade`, `HS`, `No-scope`, `Wallbang`, `Smoke`,
@@ -33,12 +36,19 @@ Windows 10/11 x64 · free and open source (MIT) · no account, no telemetry, no 
 - **Round-winning kills are captured**, including the post-roll into the round-end moment.
 - **Render options:** resolution (1920×1080 default), 30/60/120 fps, clip order (timeline or
   best first), game audio, TrueView.
+- **Safe by default.** An existing video is replaced only after you confirm, and only once the
+  new one has been assembled in the work folder (a failed or cancelled run never leaves a
+  half-written file). *Cancel* - or closing the window mid-render, which asks first - stops the
+  `cs2.exe` that FragCut started and removes the work folder. Only one FragCut window runs at a
+  time, the demo and render options are locked while a render is running, Setup checks that the
+  tool paths exist, and every progress step (launching CS2, recording, encoding, joining) is
+  shown, including a warning when the game stops producing frames.
 - **Optional:** victim-POV death highlights and team kills (Detection dialog).
 - **Command line:** the UI only wraps the Node orchestrator, which can be used directly.
 
 ## Download and run
 
-1. Download `fragcut-0.2.1-win64.zip` from the Releases page and extract it anywhere.
+1. Download `fragcut-0.3.0-win64.zip` from the Releases page and extract it anywhere.
 2. Make sure Steam is running and logged in, and Counter-Strike 2 is installed.
 3. Run `fragcut.exe`, drop a `.dem` on the window (or click *Browse for a demo…*).
 4. Tick the highlights you want, choose the output file and options, click *Render*.
@@ -144,7 +154,7 @@ Prerequisites (Windows x64):
 
 ```bat
 node fetch-tools.mjs          :: HLAE 2.193.2, Node 24.24.0, FFmpeg 9.0.2 → tools\ (SHA-256 verified)
-node build-dist.mjs --zip     :: builds core + UI, assembles dist\fragcut + dist\fragcut-0.2.1-win64.zip
+node build-dist.mjs --zip     :: builds core + UI, assembles dist\fragcut + dist\fragcut-0.3.0-win64.zip
 ```
 
 `build-dist.mjs` options: `--out <dir>`, `--zip`, `--no-build` (reuse existing binaries),
@@ -159,7 +169,7 @@ hashes; `--hlae-zip`, `--node-zip`, `--ffmpeg-zip` accept archives you downloade
 only keeps packages for recent FFmpeg releases: if the pinned FFmpeg URL has expired, download
 the current *release essentials* zip from <https://www.gyan.dev/ffmpeg/builds/> and pass it
 with `--ffmpeg-zip`. The 0.1.0 release zip was built with FFmpeg 7.1.1 essentials; the 0.2.x
-zips and fetched builds use 9.0.2 essentials. Any recent FFmpeg with libx264 and AAC works (`--ffmpeg`).
+and 0.3.0 zips and fetched builds use 9.0.2 essentials. Any recent FFmpeg with libx264 and AAC works (`--ffmpeg`).
 
 ## Testing
 
@@ -175,10 +185,11 @@ node orchestrator/test/selftest.mjs
   FFmpeg, without launching CS2: normal takes, a demo pause that must be resumed, a stalled
   demo that must be detected and trimmed, missing frame numbers, audio/video length matching,
   and the hung-CS2 watchdog decision logic (`freezeDecision`).
-- `cargo test --release` in `ui/src-tauri` tests the Steam account detection helpers.
+- `cargo test --release` in `ui/src-tauri` tests the Steam account detection helpers, the
+  `cs2.exe` pid parser used for cancel, the `tasklist` CSV parser and the work-folder layout.
 - The UI helpers in `ui/test/` drive the running app through the WebView2 DevTools protocol
-  (`ui_cdp_fragcut.mjs <port> analyze|render|eval`, `ui_cdp_shot.mjs <port> <png>`); see
-  `ui/README.md`.
+  (`ui_cdp_fragcut.mjs <port> analyze|ux|render|eval`, `ui_cdp_shot.mjs <port> <png>`); see
+  `ui/README.md`. `ux` exercises the picker/search/selection behaviour without starting CS2.
 
 ## Third-party components
 

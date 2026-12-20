@@ -29,7 +29,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.2.1';
+const VERSION = '0.3.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // <repo> (the git repository root)
 const PARENT = path.dirname(HERE);
 const IS_WIN = process.platform === 'win32';

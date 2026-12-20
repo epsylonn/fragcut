@@ -1,6 +1,7 @@
 // ui_cdp_fragcut.mjs - drive the FragCut UI through the WebView2 CDP endpoint.
 // Usage:
 //   node ui_cdp_fragcut.mjs <port> analyze <demo.dem> <shot.png>
+//   node ui_cdp_fragcut.mjs <port> ux            (frontend checks on the open picker, no CS2)
 //   node ui_cdp_fragcut.mjs <port> render <out.mp4> <shot.png> [clipId]
 //   node ui_cdp_fragcut.mjs <port> eval "<js expression>"
 import fs from 'node:fs';
@@ -205,6 +206,122 @@ if (mode === 'analyze') {
   })()`);
   console.log('pick top row:', JSON.stringify(pickRes));
   process.exit(0);
+}
+
+if (mode === 'ux') {
+  // Frontend UX checks on the picker that is already open. No CS2 is started:
+  // the overwrite prompt is exercised with the render script path pointed at a
+  // file that does not exist, so even a bug cannot launch anything.
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmpFile = path.join(os.tmpdir(), 'fragcut-ux-exists.mp4');
+  fs.writeFileSync(tmpFile, 'old video');
+  const run = (expr) => cdp.evaluate(expr);
+  const results = [];
+  const ok = (name, pass, extra) => { results.push(pass); console.log((pass ? '  PASS  ' : '  FAIL  ') + name + (extra !== undefined ? '  (' + JSON.stringify(extra) + ')' : '')); };
+
+  await waitFor(cdp, `!document.getElementById('viewPicker').hidden`, 15000, 'picker view');
+
+  const r1 = await run(`(function(){
+    var p = document.getElementById('playerFilter');
+    p.value = ''; p.dispatchEvent(new Event('change', { bubbles: true }));
+    var s = document.getElementById('search'), c = document.getElementById('searchClear');
+    function rowsFor(q) {
+      s.value = q; s.dispatchEvent(new Event('input', { bubbles: true }));
+      var rows = Array.prototype.slice.call(document.querySelectorAll('#clipList .clip'));
+      return rows.map(function (r) { var m = / R(\\d+) · /.exec(r.innerText.replace(/\\s+/g, ' ')); return m ? +m[1] : -1; });
+    }
+    var out = { r1: rowsFor('r1'), r4: rowsFor('r4'), clearShown: !c.hidden };
+    c.click();
+    out.afterClear = { value: s.value, rows: document.querySelectorAll('#clipList .clip').length, hidden: c.hidden, focus: document.activeElement && document.activeElement.id };
+    return out;
+  })()`);
+  ok('search "r1" only matches round 1', r1.r1.length > 0 && r1.r1.every((x) => x === 1), r1.r1);
+  ok('search "r4" only matches round 4', r1.r4.length > 0 && r1.r4.every((x) => x === 4), r1.r4);
+  ok('search clear button clears and keeps focus', r1.clearShown && r1.afterClear.value === '' && r1.afterClear.hidden && r1.afterClear.focus === 'search', r1.afterClear);
+
+  const empty = await run(`(function(){
+    var p = document.getElementById('playerFilter'), s = document.getElementById('search');
+    var me = p.options.length ? Array.prototype.find.call(p.options, function (o) { return /you/.test(o.textContent); }) : null;
+    if (me) { p.value = me.value; p.dispatchEvent(new Event('change', { bubbles: true })); }
+    s.value = 'awp'; s.dispatchEvent(new Event('input', { bubbles: true }));
+    var list = document.getElementById('clipList'), emptyEl = document.getElementById('listEmpty');
+    var out = { rows: list.querySelectorAll('.clip').length, text: emptyEl.innerText.replace(/\\s+/g, ' ').trim(),
+                noneDisabled: document.querySelector('[data-qp="none"]').disabled };
+    var all = Array.prototype.find.call(emptyEl.querySelectorAll('button'), function (b) { return /all players/i.test(b.textContent); });
+    out.hasAll = !!all;
+    if (all && out.rows === 0) all.click();
+    out.afterRows = list.querySelectorAll('.clip').length;
+    out.afterPlayer = p.value;
+    s.value = 'zzzzq'; s.dispatchEvent(new Event('input', { bubbles: true }));
+    out.noneText = emptyEl.innerText.replace(/\\s+/g, ' ').trim();
+    var clr = Array.prototype.find.call(emptyEl.querySelectorAll('button'), function (b) { return /clear search/i.test(b.textContent); });
+    out.hasClear = !!clr;
+    if (clr) clr.click();
+    out.restored = list.querySelectorAll('.clip').length;
+    return out;
+  })()`);
+  ok('empty state explains other players match / offers search-all / clear search', empty.hasAll && /other players/i.test(empty.text) && empty.hasClear && /zzzzq/.test(empty.noneText), empty.text);
+  ok('quick-pick Clear stays enabled in an empty list', empty.noneDisabled === false);
+  ok('empty-state buttons restore the list', empty.afterPlayer === '' && empty.afterRows > 0 && empty.restored > 0, { afterRows: empty.afterRows, restored: empty.restored });
+
+  const sel = await run(`(function(){
+    document.querySelector('[data-qp="all"]').click();
+    var p = document.getElementById('playerFilter');
+    var out = { total: document.getElementById('selCount').textContent, allSummary: document.getElementById('selSummary').textContent };
+    var second = p.options.length > 1 ? p.options[1].value : '';
+    p.value = second; p.dispatchEvent(new Event('change', { bubbles: true }));
+    out.hiddenSummary = document.getElementById('selSummary').textContent;
+    p.value = ''; p.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('[data-qp="none"]').click();
+    out.noneTitle = document.getElementById('renderBtn').title;
+    out.noneDisabled = document.getElementById('renderBtn').disabled;
+    return out;
+  })()`);
+  ok('selection hidden by the player filter is reported', !/not shown/.test(sel.allSummary) && /not shown by the filter/.test(sel.hiddenSummary), sel.hiddenSummary);
+  ok('disabled Render button says why', sel.noneDisabled === true && /Tick at least one highlight/.test(sel.noneTitle), sel.noneTitle);
+
+  const logCls = await run(`(async function(){
+    var t = window.__TAURI__.event;
+    var lines = ['[render] launching HLAE (timeout 45s)', '[render] warning: cs2.exe has not written a frame for 15s - the game may be frozen', '[render] error: boom'];
+    for (var i = 0; i < lines.length; i++) await t.emit('render-log', {line: lines[i]});
+    await new Promise(function (r) { setTimeout(r, 300); });
+    return Array.prototype.slice.call(document.getElementById('log').children).slice(-3).map(function (s) { return s.className; });
+  })()`);
+  ok('log colours: HLAE launch plain, warning gold, error red', logCls[0] === '' && logCls[1] === 'warn' && logCls[2] === 'err', logCls);
+
+  // overwrite prompt with a broken render script as a safety belt
+  const origScript = await run(`JSON.parse(localStorage.getItem('fragcut-ui/v2') || '{}').tools.renderScript || ''`);
+  const origOut = await run(`JSON.parse(localStorage.getItem('fragcut-ui/v2') || '{}').render.outPath || ''`);
+  await run(`document.getElementById('toolsBtn').click()`);
+  await sleep(200);
+  const badPath = tmpFile.replace(/\.mp4$/, '.no-such-render-script.mjs');
+  await run(`(function(){ var i = document.getElementById('t_renderScript'); i.value = ${JSON.stringify(badPath)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(600);
+  const setupBad = await run(`(function(){ var i = document.getElementById('t_renderScript'); return { bad: i.classList.contains('bad'), title: i.title, status: document.getElementById('setupStatus').textContent }; })()`);
+  ok('Setup marks a path that does not exist', setupBad.bad === true && setupBad.title === 'File not found' && /File not found: Render script/.test(setupBad.status), setupBad);
+  await run(`document.querySelector('#setupDialog .dlg-foot button[type="submit"]').click()`);
+  await sleep(150);
+  await run(`(function(){ document.querySelector('#clipList .clip .clip-check').click(); var o = document.getElementById('outPath'); o.value = ${JSON.stringify(tmpFile)}; o.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(100);
+  await run(`document.getElementById('renderBtn').click()`);
+  await sleep(500);
+  const prompt = await run(`(function(){ return { open: document.getElementById('confirmDialog').open, title: document.getElementById('confirmTitle').textContent, btnDisabled: document.getElementById('renderBtn').disabled }; })()`);
+  ok('existing output file asks before replacing', prompt.open === true && prompt.title === 'Replace the existing video?' && prompt.btnDisabled === true, prompt);
+  await run(`document.getElementById('confirmCancel').click()`);
+  await sleep(300);
+  const kept = await run(`(function(){ return { open: document.getElementById('confirmDialog').open, running: !document.getElementById('cancelBtn').hidden, prog: !document.getElementById('progress').hidden, btnDisabled: document.getElementById('renderBtn').disabled }; })()`);
+  ok('"Keep it" cancels without starting a render', kept.open === false && kept.running === false && kept.prog === false && kept.btnDisabled === false, kept);
+  await run(`document.getElementById('toolsBtn').click()`);
+  await sleep(200);
+  await run(`(function(){ var i = document.getElementById('t_renderScript'); i.value = ${JSON.stringify(origScript)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(600);
+  await run(`document.querySelector('#setupDialog .dlg-foot button[type="submit"]').click()`);
+  await run(`(function(){ var o = document.getElementById('outPath'); o.value = ${JSON.stringify(origOut)}; o.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  try { fs.unlinkSync(tmpFile); } catch (e) { /* ignore */ }
+  const passed = results.filter(Boolean).length;
+  console.log(`UX CHECKS: ${passed}/${results.length} passed`);
+  process.exit(passed === results.length ? 0 : 1);
 }
 
 if (mode === 'render') {

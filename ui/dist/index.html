@@ -72,6 +72,8 @@
         <pre class="error-text" id="errorText"></pre>
         <div class="dz-actions">
           <button class="btn primary" id="errorBrowseBtn" type="button">Choose another demo…</button>
+          <button class="btn ghost" id="errorBackBtn" type="button" hidden>Back</button>
+          <button class="btn ghost" id="errorSetupBtn" type="button" hidden>Open Setup</button>
         </div>
       </div>
     </div>
@@ -99,6 +101,7 @@
         <div class="search-wrap">
           <svg class="search-ico" aria-hidden="true"><use href="#i-search"/></svg>
           <input id="search" class="input" type="search" placeholder="Search player, weapon, round, tag" title="Press / to jump here, Esc to clear" autocomplete="off" spellcheck="false" aria-label="Search highlights">
+          <button class="search-clear" id="searchClear" type="button" title="Clear search (Esc)" aria-label="Clear search" hidden>×</button>
         </div>
         <select id="playerFilter" class="select" title="Filter by player" aria-label="Filter by player"></select>
         <div class="seg" id="sortSeg" role="group" aria-label="Sort highlights">
@@ -142,6 +145,7 @@
 
       <section class="side-section">
         <div class="eyebrow">Output</div>
+        <fieldset class="plain fields" id="outFields">
 
         <div>
           <label class="field-label" for="outPath">Save video to</label>
@@ -190,6 +194,7 @@
           <span class="toggle-track"><span class="toggle-thumb"></span></span>
           <span class="toggle-text">TrueView<span class="toggle-sub">Record the player's real aim instead of the spectator camera</span></span>
         </label>
+        </fieldset>
       </section>
     </div>
 
@@ -208,6 +213,7 @@
       <div class="result ok" id="resultOk" hidden>
         <div class="result-title">Video saved</div>
         <div class="result-path mono" id="resultPath"></div>
+        <div class="result-meta" id="resultMeta" hidden></div>
         <div class="result-actions">
           <button class="btn primary sm" id="openVideoBtn" type="button">Open video</button>
           <button class="btn ghost sm" id="showFolderBtn" type="button">Show in folder</button>
@@ -243,6 +249,36 @@
 <div class="drop-overlay" id="dropOverlay" hidden>
   <div class="drop-overlay-inner">Drop the demo to open it</div>
 </div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<!-- ================= confirm dialog ================= -->
+<dialog class="dlg sm" id="confirmDialog">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head">
+      <h2 id="confirmTitle">Are you sure?</h2>
+    </div>
+    <p class="dlg-desc confirm-text" id="confirmText"></p>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel" type="submit" id="confirmCancel">Cancel</button>
+      <button class="btn primary" value="ok" type="submit" id="confirmOk">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ================= close-while-rendering dialog ================= -->
+<dialog class="dlg sm" id="closeDialog">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head">
+      <h2>Cancel the render and quit?</h2>
+    </div>
+    <p class="dlg-desc">A render is still running. Closing FragCut stops CS2 and discards the clips recorded so far.</p>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="stay" type="submit">Keep rendering</button>
+      <button class="btn danger-outline" value="quit" type="submit" id="closeQuitBtn">Cancel render &amp; quit</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- ================= setup dialog ================= -->
 <dialog class="dlg" id="setupDialog">
@@ -309,7 +345,7 @@
   <form method="dialog" class="dlg-body">
     <div class="dlg-head">
       <h2>Highlight detection</h2>
-      <button class="icon-btn" value="cancel" aria-label="Close" type="submit">×</button>
+      <button class="icon-btn" id="detectClose" aria-label="Close" type="button">×</button>
     </div>
     <p class="dlg-desc">How highlights are cut from the demo. Applying re-reads the demo and rebuilds the list.</p>
 
@@ -342,7 +378,7 @@
 
     <div class="dlg-foot">
       <button type="button" class="btn ghost" id="detectReset">Reset defaults</button>
-      <button type="button" class="btn primary" id="detectApply">Apply &amp; re-analyze</button>
+      <button type="submit" class="btn primary" id="detectApply">Apply &amp; re-analyze</button>
     </div>
   </form>
 </dialog>

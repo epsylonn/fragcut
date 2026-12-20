@@ -208,8 +208,11 @@ frame number is compacted (`compactSequence`) and still encodes. `--keep` keeps 
    much shorter than its tick range is reported as PARTIAL. `takes/` and `encoded/` are wiped
    at the start of every run and `<work>\render-report.json` records what happened.
 
-6. **Concat** — FFmpeg concat demuxer with `-c copy` into `--out` (single clip is copied directly).
-   The work directory is removed afterwards unless `--keep` is passed.
+6. **Concat** — FFmpeg concat demuxer with `-c copy` into `<work>\final.mp4` (single clip is
+   copied directly). Only after that succeeds is `final.mp4` renamed over `--out`, so an existing
+   video is replaced atomically and a failed or cancelled run never leaves a half-written `--out`
+   (a destination that cannot be replaced, e.g. one open in a player, is reported as such). The
+   work directory is removed afterwards unless `--keep` is passed.
 
 ## Work directory layout (`--keep`)
 
@@ -222,6 +225,7 @@ frame number is compacted (`compactSequence`) and still encodes. `--keep` keeps 
   takes/clip-0001/audio.wav       game audio for the take (startMovieWav)
   encoded/clip-0001.mp4  per-clip encodes (video + AAC audio)
   concat.txt             FFmpeg concat list
+  final.mp4              joined video, renamed over --out once complete
   render-report.json     per-clip encode status + audio collection
 ```
 
@@ -315,7 +319,7 @@ FFmpeg essentials; SHA-256 checked) into `tools/` (git-ignored).
 [--node <exe>] [--ffmpeg <exe>]` then assembles the standalone product in `dist/fragcut/`
 (UI exe, core exe, orchestrator scripts, bundled `runtime/node.exe`, upstream HLAE under
 `tools/hlae/`, FFmpeg under `tools/ffmpeg/`, `README.txt`, `THIRD-PARTY-NOTICES.txt`), and with
-`--zip` also `dist/fragcut-0.2.1-win64.zip`. The UI finds the bundled tools relative to its own
+`--zip` also `dist/fragcut-0.3.0-win64.zip`. The UI finds the bundled tools relative to its own
 exe, so the folder can be moved or unzipped anywhere; only Steam + CS2 stay external.
 
 ## Licenses

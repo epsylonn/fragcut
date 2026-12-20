@@ -265,9 +265,14 @@ try {
       gr.ok ? `${gr.frames} frames, gaps=${gr.gaps}` : gr.reason,
     );
     const final = path.join(tmp, 'out.mp4');
+    // An older file at the output path is replaced only by the finished video,
+    // and the temporary build file in the work dir is gone afterwards.
+    fs.writeFileSync(final, 'old video');
     concatClips(ffmpeg, files, final, encDir);
     const size = fs.existsSync(final) ? fs.statSync(final).size : 0;
     check('concatClips out.mp4 exists', size > 1000, `${size} bytes`);
+    check('concatClips: existing out.mp4 replaced by the new video', size > 1000 && fs.readFileSync(final).subarray(4, 8).toString('latin1') === 'ftyp', `${size} bytes`);
+    check('concatClips: no temporary final.mp4 left in the work dir', !fs.existsSync(path.join(encDir, 'final.mp4')));
     const dec = spawnSync(ffmpeg, ['-v', 'error', '-i', final, '-f', 'null', '-'], { encoding: 'utf8' });
     check('out.mp4 decodes cleanly', dec.status === 0 && !(dec.stderr || '').trim(), (dec.stderr || '').trim().slice(0, 200));
     const probe = spawnSync(ffmpeg, ['-hide_banner', '-i', final], { encoding: 'utf8' });
