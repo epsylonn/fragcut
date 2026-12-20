@@ -316,33 +316,21 @@ Turns a Counter-Strike 2 demo into an mp4 of the highlights you pick.
 
 Run fragcut.exe, drop a .dem on the window, tick the highlights, pick where to
 save and click Render. CS2 starts by itself, fast-forwards through the clips
-and closes again. The CS2 window jumps around while recording - that's normal,
-frames are captured once per demo tick and the video is assembled afterwards.
-Only the mp4 matters.
+and closes again. CS2 jumps around while recording - that's normal, only the
+mp4 matters.
 
-You need Steam logged in, Counter-Strike 2 installed and the WebView2 runtime
-(already on Windows 11; FragCut says so if it is missing). The demo has to
-match your CS2 version - CS2 rejects old demos itself.
+Needs Steam logged in and CS2 installed. The demo has to match your CS2
+version - CS2 rejects old demos itself.
 
-A highlight is one player's kills in one round (2K/3K/4K/ACE), same as the
-match stats. Long pauses between kills are cut automatically. "Detection..."
-sets pre-roll, post-roll and how long a pause can be before it is cut. "Trim"
-on a row shortens its start or end. "Add to queue" saves the current picks as
-another video; "Render queue (N)" renders them one after another. Setup has
-the language (English/Russian), the tool paths and "Check for updates".
+"Trim" on a row shortens its start or end. "Add to queue" saves the current
+picks as another video; "Render queue (N)" renders them one after another.
+"Detection..." sets pre-roll, post-roll and how long a pause can be before it
+is cut. Setup has the language, tool paths and "Check for updates".
 
-The build is not code-signed, so SmartScreen may warn on first run ("More
-info" -> "Run anyway"). The SHA-256 of the zip is on the release page.
+Not code-signed: SmartScreen may warn on first run ("More info" -> "Run
+anyway").
 
-Files:
-  fragcut.exe               the app
-  core\\fragcut-core.exe     demo parser and highlight planner (Go)
-  orchestrator\\             render pipeline (Node.js)
-  runtime\\node.exe          Node.js ${runtimeInfo.node ? runtimeInfo.node.version : '(not bundled)'}
-  tools\\hlae\\              upstream HLAE 2.193.2 (MIT)
-  tools\\ffmpeg\\ffmpeg.exe  FFmpeg ${runtimeInfo.ffmpeg ? runtimeInfo.ffmpeg.version.replace(/^ffmpeg version /, '').split(/[ -]/)[0] : '(not bundled)'} (GPLv3)
-  THIRD-PARTY-NOTICES.txt   licenses of the bundled tools
-
+Licenses of the bundled tools: THIRD-PARTY-NOTICES.txt
 Command line: runtime\\node.exe orchestrator\\render.mjs --help
 `;
 fs.writeFileSync(path.join(OUT, 'README.txt'), readme, 'utf8');
