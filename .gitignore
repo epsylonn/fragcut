@@ -1,0 +1,26 @@
+# Build output
+/dist/
+*.zip
+/core/fragcut-core.exe
+/core/fragcut-core
+
+# Upstream tools fetched by fetch-tools.mjs (HLAE, Node.js, FFmpeg)
+/tools/
+
+# Rust / Tauri
+/ui/src-tauri/target/
+/ui/src-tauri/gen/schemas/
+
+# Dependencies
+node_modules/
+
+# Local test material (match demos, rendered videos, logs)
+*.dem
+*.mp4
+*.log
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

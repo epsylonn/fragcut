@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Core - vet and unit tests
+        working-directory: core
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Core - build
+        working-directory: core
+        run: go build -trimpath -ldflags "-s -w" -o fragcut-core.exe .
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Orchestrator - self test (mock HLAE, no game)
+        run: node orchestrator/test/selftest.mjs
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui/src-tauri
+
+      - name: UI - build
+        working-directory: ui/src-tauri
+        run: cargo build --release
