@@ -38,7 +38,7 @@ Windows 10/11 x64 · free and open source (MIT) · no account, no telemetry, no 
 
 ## Download and run
 
-1. Download `fragcut-0.2.0-win64.zip` from the Releases page and extract it anywhere.
+1. Download `fragcut-0.2.1-win64.zip` from the Releases page and extract it anywhere.
 2. Make sure Steam is running and logged in, and Counter-Strike 2 is installed.
 3. Run `fragcut.exe`, drop a `.dem` on the window (or click *Browse for a demo…*).
 4. Tick the highlights you want, choose the output file and options, click *Render*.
@@ -110,7 +110,9 @@ with jump cuts is rendered as several clips (one per part) and joined in order. 
 also self-correcting: the HLAE script resumes the demo if CS2 pauses it and detects stalled
 playback, missing frame numbers in a take are renumbered before encoding, audio is padded or
 trimmed to the exact video length, and a take cut short by a stall is trimmed and reported as
-partial. Every render starts from an empty `takes/` and `encoded/` folder.
+partial. If CS2 itself hangs (stops writing frames), the orchestrator warns after 15 s, kills
+the frozen game after 60 s (`--freeze-timeout`) and still builds the video from the clips
+recorded so far. Every render starts from an empty `takes/` and `encoded/` folder.
 
 ## Repository layout
 
@@ -142,7 +144,7 @@ Prerequisites (Windows x64):
 
 ```bat
 node fetch-tools.mjs          :: HLAE 2.193.2, Node 24.24.0, FFmpeg 9.0.2 → tools\ (SHA-256 verified)
-node build-dist.mjs --zip     :: builds core + UI, assembles dist\fragcut + dist\fragcut-0.2.0-win64.zip
+node build-dist.mjs --zip     :: builds core + UI, assembles dist\fragcut + dist\fragcut-0.2.1-win64.zip
 ```
 
 `build-dist.mjs` options: `--out <dir>`, `--zip`, `--no-build` (reuse existing binaries),
@@ -156,8 +158,8 @@ hashes; `--hlae-zip`, `--node-zip`, `--ffmpeg-zip` accept archives you downloade
 (still hash-checked), `--only hlae,node,ffmpeg` selects tools, `--force` re-fetches. gyan.dev
 only keeps packages for recent FFmpeg releases: if the pinned FFmpeg URL has expired, download
 the current *release essentials* zip from <https://www.gyan.dev/ffmpeg/builds/> and pass it
-with `--ffmpeg-zip`. The 0.1.0 release zip was built with FFmpeg 7.1.1 essentials; the 0.2.0
-zip and fetched builds use 9.0.2 essentials. Any recent FFmpeg with libx264 and AAC works (`--ffmpeg`).
+with `--ffmpeg-zip`. The 0.1.0 release zip was built with FFmpeg 7.1.1 essentials; the 0.2.x
+zips and fetched builds use 9.0.2 essentials. Any recent FFmpeg with libx264 and AAC works (`--ffmpeg`).
 
 ## Testing
 
@@ -171,7 +173,8 @@ node orchestrator/test/selftest.mjs
   trade flags, min-kills / max-clips / sort, death attachment, weapon filter and team kills.
 - `orchestrator/test/selftest.mjs` runs the render pipeline end to end against a mock HLAE and
   FFmpeg, without launching CS2: normal takes, a demo pause that must be resumed, a stalled
-  demo that must be detected and trimmed, missing frame numbers, audio/video length matching.
+  demo that must be detected and trimmed, missing frame numbers, audio/video length matching,
+  and the hung-CS2 watchdog decision logic (`freezeDecision`).
 - `cargo test --release` in `ui/src-tauri` tests the Steam account detection helpers.
 - The UI helpers in `ui/test/` drive the running app through the WebView2 DevTools protocol
   (`ui_cdp_fragcut.mjs <port> analyze|render|eval`, `ui_cdp_shot.mjs <port> <png>`); see

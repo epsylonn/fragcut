@@ -108,7 +108,7 @@ No `tauri-cli` / npm is needed (`withGlobalTauri: true` exposes `window.__TAURI_
 
 `node ..\build-dist.mjs --zip` packages the exe as `dist\fragcut\fragcut.exe` together with
 everything it needs (`core\fragcut-core.exe`, `orchestrator\`, `tools\hlae\`, `runtime\node.exe`,
-`tools\ffmpeg\`, README, third-party notices) and zips it to `dist\fragcut-0.2.0-win64.zip`.
+`tools\ffmpeg\`, README, third-party notices) and zips it to `dist\fragcut-0.2.1-win64.zip`.
 `detect_tools` looks next to the exe first:
 
 | Tool | Search order |

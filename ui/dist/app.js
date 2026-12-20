@@ -888,7 +888,7 @@
   function handleLogLine(line) {
     var cls = '';
     if (/error|FAILED|SKIPPED|not found|missing tools|timeout/i.test(line)) cls = 'err';
-    else if (/stalled|PARTIAL/.test(line)) cls = 'warn';
+    else if (/stalled|PARTIAL|warning:/i.test(line)) cls = 'warn';
     else if (/^\[render\] output:/.test(line)) cls = 'ok';
     if (cls === 'err') state.lastErrLine = line;
     logLine(line, cls);

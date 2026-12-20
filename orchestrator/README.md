@@ -68,7 +68,7 @@ Planning flags (passed to `core plan` when rendering with `--demo`):
 Other flags: `--plan-only`, `--plan <plan.json>`, `--work <dir>`, `--format tga|bmp`,
 `--crf <n>`, `--preset <name>`, `--no-audio`, `--no-trueview`, `--timeout <s>`,
 `--hlae-arg <arg>` / `--cs2-arg <arg>` (repeatable), `--no-steam-check`, `--allow-running-cs2`,
-`--keep`, `--debug-tick`, `--dry-run`, `--help`.
+`--freeze-timeout <s>`, `--keep`, `--debug-tick`, `--dry-run`, `--help`.
 
 Exit code is non-zero on error; progress goes to stderr, `--dry-run` JSON goes to stdout.
 
@@ -83,7 +83,8 @@ Runs the whole chain offline: synthetic 3-clip plan (tick-locked `recordFps: 64`
 writes real 64×36 TGA frames and a synthetic `audio.wav` per take) → `encodeTake` → `concatClips` →
 `out.mp4`, plus checks for the launcher argument builders, the setup commands, the 5 s seek lead,
 `detectSequence` (padded/unpadded), the 64→60 fps resample, the AAC audio stream, audio/video length
-matching and the duration. The mock can also inject faults (5th argument: `{"pauseAtTick": ...}`
+matching and the duration, plus `freezeDecision` (the hung-CS2 watchdog: warn at 15 s without a
+new frame, kill at 60 s, startup grace before frame 1, disabled at 0). The mock can also inject faults (5th argument: `{"pauseAtTick": ...}`
 pauses the demo once, `{"stallAtTick": ...}` freezes it): the selftest checks that a paused demo is
 resumed (`demo_resume`, logged once), that a stalled demo is detected, the script quits and
 `parseScriptDiagnostics` / `trimFrozenFrames` drop the frozen frames, and that a take with a missing
@@ -178,6 +179,14 @@ frame number is compacted (`compactSequence`) and still encodes. `--keep` keeps 
    logging progress (elapsed time, frame count) every 15 s. HLAE stdout/stderr go to `<work>\hlae.log`;
    the cs2.exe process tree is killed on `--timeout`. `-condebug` makes CS2 write its console to
    `<cs2 dir>\..\..\csgo\console.log` (outside the work dir; overwritten on every CS2 start).
+   Freeze watchdog: while `cs2.exe` runs the orchestrator counts the frame files once a second.
+   If no new frame has been written for 15 s it logs a warning; after `--freeze-timeout` seconds
+   (default 60; 0 = off; before the first frame the grace is that plus 90 s for demo load and
+   script setup) it treats the game as hung, logs `warning: cs2.exe is frozen ...`, kills the
+   cs2.exe process tree and continues with audio collection and encoding, so the video contains
+   the clips recorded so far (the cut-off take is marked PARTIAL, the report has
+   `recording.frozen: true`). A frozen game cannot run the HLAE script, so this wall-clock
+   watchdog is the only thing that can recover the run.
 
 4. **Audio** — HLAE records game audio through CS2's `startmovie ... wav` and redirects the WAV to
    its default `startMovieWavPath` `{RECORD_PATH}\{TAKE}{TAKE_NUMBER}\audio.wav`, i.e.
@@ -306,7 +315,7 @@ FFmpeg essentials; SHA-256 checked) into `tools/` (git-ignored).
 [--node <exe>] [--ffmpeg <exe>]` then assembles the standalone product in `dist/fragcut/`
 (UI exe, core exe, orchestrator scripts, bundled `runtime/node.exe`, upstream HLAE under
 `tools/hlae/`, FFmpeg under `tools/ffmpeg/`, `README.txt`, `THIRD-PARTY-NOTICES.txt`), and with
-`--zip` also `dist/fragcut-0.2.0-win64.zip`. The UI finds the bundled tools relative to its own
+`--zip` also `dist/fragcut-0.2.1-win64.zip`. The UI finds the bundled tools relative to its own
 exe, so the folder can be moved or unzipped anywhere; only Steam + CS2 stay external.
 
 ## Licenses

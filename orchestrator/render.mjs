@@ -72,6 +72,9 @@ Recording / encoding:
                            HLAE's startMovieWav and muxed as AAC into each clip)
   --no-trueview            do not force cl_demo_predict 2 (TrueView on for any demo build)
   --timeout <seconds>      max wall time for the HLAE/CS2 recording run (default: auto)
+  --freeze-timeout <s>     if cs2.exe stops writing frames for this many seconds (the game
+                           hung), kill it and encode the clips recorded so far (default 60,
+                           0 = wait for --timeout)
   --hlae-arg <arg>         extra HLAE.exe argument (repeatable)
   --cs2-arg <arg>          extra CS2 argument (repeatable)
   --no-steam-check         do not abort when steam.exe is not running
@@ -331,6 +334,28 @@ function countFrameFiles(dir) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Watchdog for a hung CS2. While the game is frozen its frame loop does not
+// run, so neither the HLAE script nor the demo tick can react - only this
+// process can notice that no new frame files appear.
+//   state.frames       frames written so far (all takes)
+//   state.lastFrameAt  when the last new frame was seen (ms)
+//   state.cs2SeenAt    when cs2.exe was first seen (ms); used before frame 1
+//   state.freezeSec    --freeze-timeout (0 = off)
+// Before the first frame the startup grace is freezeSec + 90 s (demo load +
+// script setup normally take ~1 min); after that the limit is freezeSec.
+// Returns { idleSec, warn, kill }: warn once (caller logs it once), kill when
+// the idle time passes the limit.
+function freezeDecision(state, now) {
+  if (!state.freezeSec) return { idleSec: 0, warn: false, kill: false };
+  const since = state.frames > 0 ? state.lastFrameAt : state.cs2SeenAt;
+  if (!since) return { idleSec: 0, warn: false, kill: false };
+  const idleSec = (now - since) / 1000;
+  const started = state.frames > 0;
+  const limit = started ? state.freezeSec : state.freezeSec + 90;
+  const warnAt = started ? Math.max(5, Math.min(15, Math.floor(state.freezeSec / 3))) : Math.max(90, limit - 60);
+  return { idleSec, warn: idleSec >= warnAt && idleSec < limit, kill: idleSec >= limit };
+}
+
 // HLAE.exe (-customLoader -autoStart -noGui) only acts as a launcher: it starts
 // cs2.exe suspended, injects the hook DLL, resumes it and exits immediately.
 // The recording therefore runs until the newly started cs2.exe exits (our
@@ -350,6 +375,8 @@ async function runRecording(opts, paths, hlaeArgs, timeoutSec) {
     cs2Seen: false,
     cs2Exited: false,
     timedOut: false,
+    frozen: false,
+    frozenSec: 0,
     killed: [],
     wallSec: 0,
   };
@@ -395,8 +422,14 @@ async function runRecording(opts, paths, hlaeArgs, timeoutSec) {
   // Phase 2: wait for the cs2.exe process(es) started by HLAE to exit.
   const hlaeExitedAt = Date.now();
   const graceMs = 30000; // how long to wait for cs2.exe to show up
+  const freezeSec = num(opts, 'freeze-timeout', 60, { min: 0 });
   let lastFrames = 0;
   let lastLog = Date.now();
+  let frameCount = 0;
+  let lastFrameAt = 0;
+  let cs2SeenAt = 0;
+  let lastScan = 0;
+  let freezeWarned = false;
   for (;;) {
     const now = Date.now();
     const current = listProcessPids('cs2.exe').filter((pid) => !preexistingCs2.has(pid));
@@ -404,6 +437,7 @@ async function runRecording(opts, paths, hlaeArgs, timeoutSec) {
       if (!result.cs2Pids.includes(pid)) {
         result.cs2Pids.push(pid);
         result.cs2Seen = true;
+        if (!cs2SeenAt) cs2SeenAt = now;
         log(`cs2.exe started (pid ${pid})`);
       }
     }
@@ -414,9 +448,40 @@ async function runRecording(opts, paths, hlaeArgs, timeoutSec) {
     if (!result.cs2Seen && now - hlaeExitedAt > graceMs) {
       break; // cs2.exe never appeared
     }
+    // Watchdog: scan the takes dir once a second for new frames.
+    if (current.length > 0 && now - lastScan >= 1000) {
+      lastScan = now;
+      const frames = countFrameFiles(paths.takesDir);
+      if (frames !== frameCount) {
+        frameCount = frames;
+        lastFrameAt = now;
+        freezeWarned = false;
+      }
+      const fd = freezeDecision({ frames: frameCount, lastFrameAt, cs2SeenAt, freezeSec }, now);
+      if (fd.kill) {
+        result.frozen = true;
+        result.frozenSec = Math.round(fd.idleSec);
+        log(
+          `warning: cs2.exe is frozen (no new frames for ${result.frozenSec}s) - killing it; the clips recorded so far will be encoded`,
+        );
+        for (const pid of current) {
+          killTree(pid);
+          result.killed.push(pid);
+        }
+        await sleep(1500);
+        break;
+      }
+      if (fd.warn && !freezeWarned) {
+        freezeWarned = true;
+        log(
+          `warning: cs2.exe has not written a frame for ${Math.round(fd.idleSec)}s - the game may be frozen` +
+            (frameCount > 0 ? ` (giving up after ${freezeSec}s without a new frame)` : ''),
+        );
+      }
+    }
     if (now - lastLog > 15000) {
       lastLog = now;
-      const frames = countFrameFiles(paths.takesDir);
+      const frames = frameCount;
       log(`  ...waiting for cs2.exe to finish: ${((now - startedAt) / 1000).toFixed(0)}s elapsed, ${current.length} cs2 process(es), ${frames} frames recorded${frames !== lastFrames ? '' : ' (unchanged)'}`);
       lastFrames = frames;
     }
@@ -883,7 +948,7 @@ async function main() {
   log(`  ${paths.hlae} ${hlaeArgs.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}`);
   const result = await runRecording(opts, paths, hlaeArgs, timeoutSec);
   log(
-    `recording run finished: cs2Seen=${result.cs2Seen} cs2Exited=${result.cs2Exited} timedOut=${result.timedOut} wall=${result.wallSec.toFixed(1)}s`,
+    `recording run finished: cs2Seen=${result.cs2Seen} cs2Exited=${result.cs2Exited} timedOut=${result.timedOut} frozen=${result.frozen} wall=${result.wallSec.toFixed(1)}s`,
   );
   log(`  log: ${path.join(workDir, 'hlae.log')}`);
 
@@ -949,10 +1014,19 @@ async function main() {
     'utf8',
   );
 
+  if (result.frozen) {
+    const partialCount = report.filter((r) => r.ok && r.partial).length;
+    log(
+      `warning: cs2.exe froze (no new frames for ${result.frozenSec}s) - recording was cut short; ` +
+        `${encoded.length}/${plan.clips.length} clips encoded${partialCount ? ` (${partialCount} partial)` : ''}`,
+    );
+  }
+
   if (encoded.length === 0) {
     const hints = [];
     if (!result.cs2Seen) hints.push('cs2.exe never started (check --cs2 / HLAE log)');
-    if (result.cs2Seen && !result.cs2Exited && !result.timedOut) hints.push('cs2.exe exited unexpectedly');
+    if (result.cs2Seen && !result.cs2Exited && !result.timedOut && !result.frozen) hints.push('cs2.exe exited unexpectedly');
+    if (result.frozen) hints.push('cs2.exe froze before any clip was recorded');
     if (result.timedOut) hints.push('recording timed out (script may be stuck or demo never started playing)');
     const diag = readCs2ConsoleTail(cs2, consoleMtimeBefore);
     if (diag.fresh) {
@@ -1001,6 +1075,7 @@ export {
   collectTakeAudio,
   parseScriptDiagnostics,
   trimFrozenFrames,
+  freezeDecision,
 };
 
 const invokedDirectly =

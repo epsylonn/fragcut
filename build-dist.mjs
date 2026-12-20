@@ -29,7 +29,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // <repo> (the git repository root)
 const PARENT = path.dirname(HERE);
 const IS_WIN = process.platform === 'win32';
@@ -332,6 +332,11 @@ Troubleshooting
 - "Steam is not running": start Steam and log in first.
 - "Counter-Strike 2 is already running": close CS2 first - the capture starts
   its own instance, which cannot run next to the one you already have open.
+- If CS2 hangs during a render: after 60 seconds without a new frame FragCut
+  kills the frozen game and still builds the video from the clips recorded so
+  far (the log shows a warning and marks the cut-off clip PARTIAL). Render the
+  missing highlights again - closing other heavy apps or updating the GPU
+  driver usually prevents the hang.
 - "NETWORK_DISCONNECT_REPLAY_INCOMPATIBLE": the demo was recorded by an older
   CS2 version than the one installed; use a newer demo.
 - No highlights listed: the demo may contain no kills, or deaths/team kills

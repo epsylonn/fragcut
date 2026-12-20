@@ -23,6 +23,7 @@ import {
   buildCs2CmdLine,
   parseScriptDiagnostics,
   trimFrozenFrames,
+  freezeDecision,
 } from '../render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -179,6 +180,25 @@ try {
       !!before && !!after && tr.removed > 0 && tr.kept >= 10 && tr.kept <= 40 && after.count === tr.kept && after.first === 1,
       `before=${before && before.count} kept=${tr.kept}`,
     );
+  }
+
+  // --- 3d. freeze watchdog (pure decision function)
+  {
+    const t0 = 1000000;
+    const running = { frames: 100, lastFrameAt: t0, cs2SeenAt: t0 - 60000, freezeSec: 60 };
+    const at = (sec) => freezeDecision(running, t0 + sec * 1000);
+    check('freeze: quiet at 10s', at(10).warn === false && at(10).kill === false, JSON.stringify(at(10)));
+    check('freeze: warns at 15s, does not kill yet', at(15).warn === true && at(15).kill === false, JSON.stringify(at(15)));
+    check('freeze: still waiting at 59s', at(59).warn === true && at(59).kill === false, JSON.stringify(at(59)));
+    check('freeze: kills at 60s', at(60).kill === true && Math.round(at(60).idleSec) === 60, JSON.stringify(at(60)));
+    const off = freezeDecision({ ...running, freezeSec: 0 }, t0 + 999000);
+    check('freeze: disabled with --freeze-timeout 0', off.warn === false && off.kill === false);
+    const starting = { frames: 0, lastFrameAt: 0, cs2SeenAt: t0, freezeSec: 60 };
+    const sat = (sec) => freezeDecision(starting, t0 + sec * 1000);
+    check('freeze: startup grace (no warn/kill at 60s before frame 1)', sat(60).warn === false && sat(60).kill === false);
+    check('freeze: startup warns at 95s, kills at 150s', sat(95).warn === true && sat(95).kill === false && sat(150).kill === true);
+    const slowStart = { frames: 5, lastFrameAt: t0, cs2SeenAt: t0 - 90000, freezeSec: 60 };
+    check('freeze: a new frame resets the idle timer', freezeDecision(slowStart, t0 + 2000).kill === false && freezeDecision(slowStart, t0 + 2000).warn === false);
   }
 
   // --- 4. sequence detection variants (in-process)
