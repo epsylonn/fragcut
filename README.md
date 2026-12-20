@@ -14,15 +14,22 @@ Windows 10/11 x64 · free and open source (MIT) · no account, no telemetry, no 
   round and match time.
 - **Highlights match the match stats.** A highlight is one player's kills in one round - the
   unit the game counts as 2K, 3K, 4K, ACE - so the counts agree with the in-game match stats.
+  Opening kills (first kill of a round) and trade kills (avenging a teammate's death) are flagged
+  in the plan, tagged on the row and scored higher.
 - **Automatic jump cuts.** When two kills of a highlight are far apart, the pause between them
   is cut out: the video plays the post-roll after one kill and jumps straight to the pre-roll
   before the next. *Skip pauses over* in the Detection dialog sets how long a pause may be
   before it is cut (default 1.5 s, 0 keeps the whole round continuous).
-- **A picker built for choosing clips.** Search by player, victim or weapon, filter by player,
-  sort by timeline or best first (multi-kills, headshots, no-scopes, wallbangs first), quick
-  picks Top 5 / 10 / 20, tick any row, hover for the kill list and per-kill details. Rows with
-  jump cuts show their total length, the number of cuts, and a tick in the kill list where the
-  video jumps.
+- **A picker built for choosing clips.** The player list starts on your own Steam account
+  (marked *· you*) when it is in the demo and shows that player's 2K/3K/4K/ACE tally next to it;
+  the 8 best highlights of the current player are ticked by default. Search (press `/`, `Esc`
+  clears) by player, victim, weapon, round (`r4`, `round 4`) or tag (`ace`, `3k`, `multi`, `hs`,
+  `no-scope`, `wallbang`, `smoke`, `blind`, `air`, `opening`, `trade`), filter by player, sort by
+  timeline or best first (multi-kills, opening and trade kills, headshots, no-scopes, wallbangs
+  first), quick picks Top 5 / 10 / 20, tick any row, hover for the kill list and per-kill
+  details. Rows carry tags (`4K`, `Opening`, `Trade`, `HS`, `No-scope`, `Wallbang`, `Smoke`,
+  `Blind`, `Air`, `Kill + death`) and rows with jump cuts show their total length, the number of
+  cuts, and a tick in the kill list where the video jumps.
 - **Round-winning kills are captured**, including the post-roll into the round-end moment.
 - **Render options:** resolution (1920×1080 default), 30/60/120 fps, clip order (timeline or
   best first), game audio, TrueView.
@@ -31,7 +38,7 @@ Windows 10/11 x64 · free and open source (MIT) · no account, no telemetry, no 
 
 ## Download and run
 
-1. Download `fragcut-0.1.0-win64.zip` from the Releases page and extract it anywhere.
+1. Download `fragcut-0.2.0-win64.zip` from the Releases page and extract it anywhere.
 2. Make sure Steam is running and logged in, and Counter-Strike 2 is installed.
 3. Run `fragcut.exe`, drop a `.dem` on the window (or click *Browse for a demo…*).
 4. Tick the highlights you want, choose the output file and options, click *Render*.
@@ -64,7 +71,7 @@ runtime\node.exe orchestrator\render.mjs --demo match.dem --out out.mp4 ^
     [--pre-seconds 2 --post-seconds 2.5 --skip-gap-seconds 1.5] ^
     [--weapons awp,knife] [--min-kills 2] [--sort timeline|score] ^
     [--include-deaths] [--include-teamkills] [--no-audio] [--no-trueview] ^
-    [--keep] [--dry-run] [--plan-only]
+    [--allow-running-cs2] [--keep] [--dry-run] [--plan-only]
 
 runtime\node.exe orchestrator\render.mjs --plan my-plan.json --out out.mp4
 core\fragcut-core.exe plan --demo match.dem --max-clips 0 > my-plan.json
@@ -75,7 +82,8 @@ details. A highlight with jump cuts is several clips that share `highlightId` (p
 rendered in order); edit the list and pass it back with `--plan` to render exactly those.
 
 `--max-clips`, `--min-kills` and `--sort` operate on highlights; each highlight's parts always
-stay together. `render.mjs --help` prints every option; `orchestrator/README.md` documents the
+stay together. The orchestrator refuses to start when a `cs2.exe` is already running (the capture
+starts its own instance); `--allow-running-cs2` skips that check. `render.mjs --help` prints every option; `orchestrator/README.md` documents the
 pipeline and the plan format in detail.
 
 ## How it works
@@ -98,7 +106,11 @@ pipeline and the plan format in detail.
 
 Capture is locked to the demo tick rate (one recorded frame per tick), so the capture never
 skips or duplicates a tick; the output frame rate (30/60/120) is applied by FFmpeg. A highlight
-with jump cuts is rendered as several clips (one per part) and joined in order.
+with jump cuts is rendered as several clips (one per part) and joined in order. The capture is
+also self-correcting: the HLAE script resumes the demo if CS2 pauses it and detects stalled
+playback, missing frame numbers in a take are renumbered before encoding, audio is padded or
+trimmed to the exact video length, and a take cut short by a stall is trimmed and reported as
+partial. Every render starts from an empty `takes/` and `encoded/` folder.
 
 ## Repository layout
 
@@ -130,7 +142,7 @@ Prerequisites (Windows x64):
 
 ```bat
 node fetch-tools.mjs          :: HLAE 2.193.2, Node 24.24.0, FFmpeg 9.0.2 → tools\ (SHA-256 verified)
-node build-dist.mjs --zip     :: builds core + UI, assembles dist\fragcut + dist\fragcut-0.1.0-win64.zip
+node build-dist.mjs --zip     :: builds core + UI, assembles dist\fragcut + dist\fragcut-0.2.0-win64.zip
 ```
 
 `build-dist.mjs` options: `--out <dir>`, `--zip`, `--no-build` (reuse existing binaries),
@@ -144,8 +156,8 @@ hashes; `--hlae-zip`, `--node-zip`, `--ffmpeg-zip` accept archives you downloade
 (still hash-checked), `--only hlae,node,ffmpeg` selects tools, `--force` re-fetches. gyan.dev
 only keeps packages for recent FFmpeg releases: if the pinned FFmpeg URL has expired, download
 the current *release essentials* zip from <https://www.gyan.dev/ffmpeg/builds/> and pass it
-with `--ffmpeg-zip`. The 0.1.0 release zip was built with FFmpeg 7.1.1 essentials; fetched
-builds use 9.0.2 essentials. Any recent FFmpeg with libx264 and AAC works (`--ffmpeg`).
+with `--ffmpeg-zip`. The 0.1.0 release zip was built with FFmpeg 7.1.1 essentials; the 0.2.0
+zip and fetched builds use 9.0.2 essentials. Any recent FFmpeg with libx264 and AAC works (`--ffmpeg`).
 
 ## Testing
 
@@ -155,10 +167,12 @@ node orchestrator/test/selftest.mjs
 ```
 
 - `core/plan_test.go` tests the planner on synthetic demo data - no demo file or game needed:
-  highlight grouping, jump-cut splitting and threshold, round-end capture, scoring, min-kills /
-  max-clips / sort, death attachment, weapon filter and team kills.
+  highlight grouping, jump-cut splitting and threshold, round-end capture, scoring, opening and
+  trade flags, min-kills / max-clips / sort, death attachment, weapon filter and team kills.
 - `orchestrator/test/selftest.mjs` runs the render pipeline end to end against a mock HLAE and
-  FFmpeg, without launching CS2.
+  FFmpeg, without launching CS2: normal takes, a demo pause that must be resumed, a stalled
+  demo that must be detected and trimmed, missing frame numbers, audio/video length matching.
+- `cargo test --release` in `ui/src-tauri` tests the Steam account detection helpers.
 - The UI helpers in `ui/test/` drive the running app through the WebView2 DevTools protocol
   (`ui_cdp_fragcut.mjs <port> analyze|render|eval`, `ui_cdp_shot.mjs <port> <png>`); see
   `ui/README.md`.
@@ -176,8 +190,8 @@ contains unmodified upstream programs, which keep their own licenses:
 
 The Go core statically links [demoinfocs-golang](https://github.com/markus-wa/demoinfocs-golang)
 (MIT), protobuf (BSD-3-Clause), golang/geo (Apache-2.0), snappy (BSD-3-Clause) and other MIT
-packages. The UI links Tauri 2 / tao / wry (MIT or Apache-2.0), rfd (MIT) and serde
-(MIT/Apache-2.0). `THIRD-PARTY-NOTICES.txt` in the bundle lists them, and the FFmpeg license and
+packages. The UI links Tauri 2 / tao / wry (MIT or Apache-2.0), rfd (MIT), serde
+(MIT/Apache-2.0) and windows-sys (MIT/Apache-2.0). `THIRD-PARTY-NOTICES.txt` in the bundle lists them, and the FFmpeg license and
 README are shipped next to `ffmpeg.exe`. If you redistribute the bundle you must comply with
 the GPL for the FFmpeg binary (ship its license and offer the corresponding source, available
 from the URLs above).

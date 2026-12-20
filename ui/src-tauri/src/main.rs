@@ -42,6 +42,9 @@ struct Tools {
     replays_dir: String,
     out_dir: String,
     home: String,
+    /// SteamID64 of the Steam account logged in on this machine (empty when
+    /// unknown). The UI marks that player as "you" in the picker.
+    steam_id: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -238,6 +241,105 @@ fn find_node() -> Option<PathBuf> {
     None
 }
 
+/// Reads one value from the Windows registry with `reg query`
+/// (e.g. key `HKCU\Software\Valve\Steam\ActiveProcess`, value `ActiveUser`).
+fn reg_query_value(key: &str, value: &str) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let mut cmd = Command::new("reg");
+    cmd.args(["query", key, "/v", value]);
+    hide_window(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let mut cols = trimmed.split_whitespace();
+        let (Some(name), Some(kind)) = (cols.next(), cols.next()) else {
+            continue;
+        };
+        if !name.eq_ignore_ascii_case(value) || !kind.starts_with("REG_") {
+            continue;
+        }
+        let rest = trimmed[name.len()..].trim_start();
+        let data = rest[kind.len()..].trim();
+        if !data.is_empty() {
+            return Some(data.to_string());
+        }
+    }
+    None
+}
+
+/// SteamID64 = 76561197960265728 + account id (the 32-bit id Steam stores).
+fn steam_id64_from_account(account_id: u32) -> Option<String> {
+    if account_id == 0 {
+        return None;
+    }
+    Some((76_561_197_960_265_728u64 + account_id as u64).to_string())
+}
+
+/// Parses the `ActiveUser` registry value (REG_DWORD, shown as 0x... by reg.exe).
+fn parse_active_user(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    let parsed = if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        t.parse::<u32>().ok()
+    };
+    parsed.and_then(steam_id64_from_account)
+}
+
+/// Finds the SteamID64 of the most recently used account in Steam's
+/// `config/loginusers.vdf` (the block that has `"MostRecent" "1"`).
+fn steam_id_from_loginusers(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let mut toks = line.split_whitespace();
+        let (Some(k), Some(v), None) = (toks.next(), toks.next(), toks.next()) else {
+            continue;
+        };
+        if !k.trim_matches('"').eq_ignore_ascii_case("MostRecent") || v.trim_matches('"') != "1" {
+            continue;
+        }
+        // The account id key sits directly above the block's opening brace.
+        for prev in lines[..i].iter().rev().take(8) {
+            let t = prev.trim();
+            if t.len() == 19 && t.starts_with('"') && t.ends_with('"') {
+                let inner = &t[1..18];
+                if inner.chars().all(|c| c.is_ascii_digit()) {
+                    return Some(inner.to_string());
+                }
+            }
+            if t == "}" {
+                break;
+            }
+        }
+    }
+    None
+}
+
+/// SteamID64 of the Steam user logged in on this machine: the running Steam
+/// client's ActiveUser first, then the last-used account in loginusers.vdf.
+fn detect_steam_id() -> String {
+    if let Some(raw) = reg_query_value(r"HKCU\Software\Valve\Steam\ActiveProcess", "ActiveUser") {
+        if let Some(id) = parse_active_user(&raw) {
+            return id;
+        }
+    }
+    if let Some(steam_path) = reg_query_value(r"HKCU\Software\Valve\Steam", "SteamPath") {
+        let vdf = PathBuf::from(steam_path.replace('/', "\\")).join("config").join("loginusers.vdf");
+        if let Ok(text) = std::fs::read_to_string(&vdf) {
+            if let Some(id) = steam_id_from_loginusers(&text) {
+                return id;
+            }
+        }
+    }
+    String::new()
+}
+
 fn clean_path(p: PathBuf) -> String {
     // Normalise separators so the UI shows one style (Windows accepts both).
     let text = p.to_string_lossy().to_string();
@@ -279,6 +381,7 @@ fn detect_tools() -> Tools {
         replays_dir,
         out_dir,
         home: s(home_dir()),
+        steam_id: detect_steam_id(),
     }
 }
 
@@ -362,6 +465,72 @@ fn open_file(path: String) -> Result<(), String> {
         Command::new(opener).arg(&p).spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Puts plain text on the Windows clipboard. Done in Rust because the WebView2
+/// `navigator.clipboard` API pops up a native permission dialog.
+#[cfg(windows)]
+fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+
+    let wide: Vec<u16> = std::ffi::OsStr::new(text)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(std::ptr::null_mut::<std::ffi::c_void>() as HWND) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened {
+            return Err("the clipboard is busy, try again".to_string());
+        }
+        let result = (|| -> Result<(), String> {
+            if EmptyClipboard() == 0 {
+                return Err("cannot clear the clipboard".to_string());
+            }
+            let bytes = wide.len() * std::mem::size_of::<u16>();
+            let h = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if h.is_null() {
+                return Err("out of memory".to_string());
+            }
+            let p = GlobalLock(h);
+            if p.is_null() {
+                GlobalFree(h);
+                return Err("out of memory".to_string());
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), p as *mut u16, wide.len());
+            GlobalUnlock(h);
+            // On success the clipboard owns the memory block.
+            if SetClipboardData(CF_UNICODETEXT as u32, h as HANDLE).is_null() {
+                GlobalFree(h);
+                return Err("cannot write to the clipboard".to_string());
+            }
+            Ok(())
+        })();
+        CloseClipboard();
+        result
+    }
+}
+
+#[cfg(not(windows))]
+fn copy_to_clipboard(_text: &str) -> Result<(), String> {
+    Err("copy is only supported on Windows".to_string())
+}
+
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    copy_to_clipboard(&text)
 }
 
 // ---------------------------------------------------------------------------
@@ -696,8 +865,29 @@ fn main() {
             analyze_demo,
             start_render,
             cancel_render,
+            copy_text,
             is_running
         ])
         .run(tauri::generate_context!())
         .expect("error while running FragCut");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_user_converts_to_steam_id64() {
+        assert_eq!(parse_active_user("0x031aad4e").as_deref(), Some("76561198012345678"));
+        assert_eq!(parse_active_user("0x1").as_deref(), Some("76561197960265729"));
+        assert_eq!(parse_active_user("0x0"), None);
+        assert_eq!(parse_active_user("garbage"), None);
+    }
+
+    #[test]
+    fn loginusers_vdf_picks_most_recent_account() {
+        let vdf = "\"users\"\n{\n\t\"76561198000000002\"\n\t{\n\t\t\"AccountName\"\t\t\"old\"\n\t\t\"MostRecent\"\t\t\"0\"\n\t}\n\t\"76561198012345678\"\n\t{\n\t\t\"AccountName\"\t\t\"me\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n}\n";
+        assert_eq!(steam_id_from_loginusers(vdf).as_deref(), Some("76561198012345678"));
+        assert_eq!(steam_id_from_loginusers("\"users\"\n{\n}\n"), None);
+    }
 }

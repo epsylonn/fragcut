@@ -60,8 +60,8 @@ Planning (passed through to core plan):
                            categories: awp, sniper, rifle, pistol, smg, shotgun, lmg, knife,
                            grenade, zeus, deagle, scout; e.g. --weapons awp,knife)
   --min-kills <n>          only keep highlights with at least n kills
-  --sort <timeline|score>  clip selection/order (score = multi-kills, headshots, no-scope,
-                           wallbang, smoke, blinded, airborne ranked first)
+  --sort <timeline|score>  clip selection/order (score = multi-kills, opening/trade kills,
+                           headshots, no-scope, wallbang, smoke, blinded, airborne ranked first)
 
 Recording / encoding:
   --work <dir>             work directory (default: <out dir>/<out base>.fragcut-work)
@@ -75,6 +75,8 @@ Recording / encoding:
   --hlae-arg <arg>         extra HLAE.exe argument (repeatable)
   --cs2-arg <arg>          extra CS2 argument (repeatable)
   --no-steam-check         do not abort when steam.exe is not running
+  --allow-running-cs2      do not abort when cs2.exe is already running (normally CS2
+                           must be closed: a second instance cannot capture)
   --keep                   keep the work directory (frames, logs)
   --debug-tick             log the demo tick of every rendered frame to the CS2 console
   --dry-run                plan + generate script + print commands, do not launch anything
@@ -92,7 +94,7 @@ function parseArgs(argv) {
     extraHlaeArgs: [],
     extraCs2Args: [],
   };
-  const bools = new Set(['keep', 'dry-run', 'plan-only', 'help', 'include-teamkills', 'include-deaths', 'debug-tick', 'no-audio', 'no-trueview']);
+  const bools = new Set(['keep', 'dry-run', 'plan-only', 'help', 'include-teamkills', 'include-deaths', 'debug-tick', 'no-audio', 'no-trueview', 'no-steam-check', 'allow-running-cs2']);
   const aliases = { h: 'help' };
   for (let i = 0; i < argv.length; i++) {
     let a = argv[i];
@@ -458,7 +460,7 @@ function detectSequence(takeDir) {
       g = { prefix: m[1], ext: m[3].toLowerCase(), entries: [] };
       groups.set(key, g);
     }
-    g.entries.push({ num: parseInt(m[2], 10), width: m[2].length });
+    g.entries.push({ num: parseInt(m[2], 10), width: m[2].length, name });
   }
   let best = null;
   for (const g of groups.values()) {
@@ -466,15 +468,41 @@ function detectSequence(takeDir) {
   }
   if (!best || best.entries.length === 0) return null;
   const widths = new Set(best.entries.map((e) => e.width));
-  const nums = [...new Set(best.entries.map((e) => e.num))].sort((a, b) => a - b);
+  const nameByNum = new Map();
+  for (const e of best.entries) {
+    if (!nameByNum.has(e.num)) nameByNum.set(e.num, e.name);
+  }
+  const nums = [...nameByNum.keys()].sort((a, b) => a - b);
   best.numbers = nums;
+  best.names = nums.map((n) => nameByNum.get(n));
   best.first = nums[0];
   best.last = nums[nums.length - 1];
   best.count = nums.length;
+  // Frames missing inside the range (image2 would stop at the first gap).
+  best.gaps = best.last - best.first + 1 - best.count;
   // Uniform digit width across all files => zero-padded to that width;
   // otherwise the sequence is unpadded and "%d" is used.
   best.pad = widths.size === 1 ? [...widths][0] : 1;
   return best;
+}
+
+// Re-number a frame sequence with gaps into a compact 1..N directory (hard
+// links when possible) so FFmpeg's image2 demuxer encodes every frame.
+function compactSequence(takeDir, seq) {
+  const compactDir = path.join(takeDir, '_seq');
+  fs.rmSync(compactDir, { recursive: true, force: true });
+  fs.mkdirSync(compactDir, { recursive: true });
+  const pad = String(seq.count).length;
+  for (let i = 0; i < seq.names.length; i++) {
+    const src = path.join(takeDir, seq.names[i]);
+    const dst = path.join(compactDir, `${seq.prefix}${String(i + 1).padStart(pad, '0')}.${seq.ext}`);
+    try {
+      fs.linkSync(src, dst);
+    } catch {
+      fs.copyFileSync(src, dst);
+    }
+  }
+  return { dir: compactDir, pad, first: 1 };
 }
 
 // Encode one take's frame sequence (+ optional game audio) into an mp4.
@@ -484,10 +512,17 @@ function detectSequence(takeDir) {
 function encodeTake(ffmpeg, takeDir, clip, plan, outMp4, encOpts) {
   const seq = detectSequence(takeDir);
   if (!seq) return { ok: false, reason: 'no frames found' };
-  const spec = `%0${seq.pad}d`;
-  const pattern = path.join(takeDir, `${seq.prefix.replace(/%/g, '%%')}${spec}.${seq.ext}`);
+  // Missing frame numbers would make the image2 demuxer stop at the first
+  // gap; encode a compacted copy of the sequence instead.
+  const src = seq.gaps > 0 ? compactSequence(takeDir, seq) : { dir: takeDir, pad: seq.pad, first: seq.first };
+  const spec = `%0${src.pad}d`;
+  const pattern = path.join(src.dir, `${seq.prefix.replace(/%/g, '%%')}${spec}.${seq.ext}`);
   const recordFps = plan.recordFps || Math.round(plan.tickRate || 64);
   const outputFps = plan.outputFps || plan.recordFps || 60;
+  // Length of the encoded video: the fps filter emits round(N * out / rec)
+  // frames (verified against FFmpeg), each 1/outputFps long.
+  const outFrames = recordFps !== outputFps ? Math.round((seq.count * outputFps) / recordFps) : seq.count;
+  const outDur = (outFrames / outputFps).toFixed(6);
   const wantAudio = encOpts.audio !== false;
   const audioFile = path.join(takeDir, 'audio.wav');
   let hasAudio = false;
@@ -509,7 +544,7 @@ function encodeTake(ffmpeg, takeDir, clip, plan, outMp4, encOpts) {
     '-framerate',
     String(recordFps),
     '-start_number',
-    String(seq.first),
+    String(src.first),
     '-i',
     pattern,
   ];
@@ -520,7 +555,13 @@ function encodeTake(ffmpeg, takeDir, clip, plan, outMp4, encOpts) {
   if (filters.length) args.push('-vf', filters.join(','));
   if (wantAudio) {
     args.push('-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000');
-    if (!hasAudio) args.push('-shortest');
+    // Cut/pad the audio to the exact length of the video so every clip has
+    // audio == video duration. Otherwise a take whose WAV is a little longer
+    // than its frames would shift the audio of every following clip when the
+    // clips are concatenated with stream copy. (-shortest with an infinite
+    // apad overshoots by several AAC frames, so bound the output with -t.)
+    if (hasAudio) args.push('-af', `apad=whole_dur=${outDur}`);
+    args.push('-t', outDur);
   } else {
     args.push('-an');
   }
@@ -547,9 +588,42 @@ function encodeTake(ffmpeg, takeDir, clip, plan, outMp4, encOpts) {
     frames: seq.count,
     first: seq.first,
     last: seq.last,
+    gaps: seq.gaps,
     pattern,
     audio: wantAudio ? (hasAudio ? 'wav' : 'silent') : 'none',
   };
+}
+
+// Parse the [fragcut] diagnostic lines from the CS2 console log. A stalled
+// take ends with "clip <id>: stalled at tick <t> frozen=<frames>": the last
+// `frozen` frames of that take repeat the same demo tick.
+function parseScriptDiagnostics(text) {
+  const stalled = {};
+  const re = /\[fragcut\] clip (\S+): stalled at tick (\d+) frozen=(\d+)/g;
+  let m;
+  while ((m = re.exec(String(text || ''))) !== null) {
+    stalled[m[1]] = { tick: Number(m[2]), frozen: Number(m[3]) };
+  }
+  return { stalled };
+}
+
+// Drop the frozen tail of a stalled take (plus 2 frames of margin) so the
+// clip ends just before the demo stopped advancing.
+function trimFrozenFrames(takeDir, frozen) {
+  const seq = detectSequence(takeDir);
+  if (!seq) return { removed: 0, kept: 0 };
+  const keep = seq.count - frozen - 2;
+  if (keep <= 0) return { removed: 0, kept: seq.count };
+  let removed = 0;
+  for (let i = keep; i < seq.names.length; i++) {
+    try {
+      fs.rmSync(path.join(takeDir, seq.names[i]), { force: true });
+      removed++;
+    } catch {
+      /* leave it */
+    }
+  }
+  return { removed, kept: keep };
 }
 
 // HLAE records game audio through CS2's "startmovie <key> wav" and redirects
@@ -650,8 +724,12 @@ async function main() {
   fs.mkdirSync(workDir, { recursive: true });
   const takesDir = path.join(workDir, 'takes');
   const encodedDir = path.join(workDir, 'encoded');
-  fs.mkdirSync(takesDir, { recursive: true });
-  fs.mkdirSync(encodedDir, { recursive: true });
+  // Start from an empty takes/encoded dir: leftovers of an interrupted run
+  // (e.g. the same --work dir reused) must never be mixed into this render.
+  for (const d of [takesDir, encodedDir]) {
+    fs.rmSync(d, { recursive: true, force: true });
+    fs.mkdirSync(d, { recursive: true });
+  }
 
   const paths = {
     core,
@@ -692,6 +770,15 @@ async function main() {
   if (planOnly) {
     process.stdout.write(paths.planFile + '\n');
     return 0;
+  }
+
+  // Fail on a bad output path now, not after a long CS2 recording.
+  if (outFile && !dryRun) {
+    try {
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    } catch (err) {
+      throw new Error(`cannot create the output directory ${path.dirname(outFile)}: ${err.message}`);
+    }
   }
 
   // --- step 2: generate HLAE script ---------------------------------------
@@ -774,6 +861,16 @@ async function main() {
         '  Start Steam (logged in), then run again. (Use --no-steam-check to skip this check.)',
     );
   }
+  if (!opts['allow-running-cs2'] && process.platform === 'win32') {
+    const running = listProcessPids('cs2.exe');
+    if (running.length) {
+      throw new Error(
+        `Counter-Strike 2 is already running (pid ${running.join(', ')}). Close it and try again - ` +
+          'the capture starts its own CS2 instance, which cannot run next to the existing one.\n' +
+          '  (Use --allow-running-cs2 to skip this check.)',
+      );
+    }
+  }
 
   // --- step 3: record -----------------------------------------------------
   let consoleMtimeBefore = 0;
@@ -797,19 +894,45 @@ async function main() {
     else log(`audio ${a.id}: missing (${a.reason})`);
   }
 
+  // --- step 3c: stalled takes ----------------------------------------------
+  // If the demo stalled mid-clip the script ended the take and quit; drop the
+  // frames that repeat the frozen tick so the clip ends just before the stall.
+  const consoleText = readCs2ConsoleTail(cs2, consoleMtimeBefore, 8 * 1024 * 1024);
+  const scriptDiag = parseScriptDiagnostics(consoleText.fresh ? consoleText.text : '');
+  for (const clip of plan.clips) {
+    const st = scriptDiag.stalled[clip.id];
+    if (!st) continue;
+    const trimmed = trimFrozenFrames(path.join(takesDir, clip.id), st.frozen);
+    log(`take ${clip.id}: demo stalled at tick ${st.tick} - dropped ${trimmed.removed} frozen frame(s), kept ${trimmed.kept}`);
+  }
+
   // --- step 4: encode takes -----------------------------------------------
   const encoded = [];
   const report = [];
+  const recordFps = plan.recordFps || Math.round(plan.tickRate || 64);
+  const tickRate = plan.tickRate || 64;
   for (const clip of plan.clips) {
     const takeDir = path.join(takesDir, clip.id);
     const clipMp4 = path.join(encodedDir, `${clip.id}.mp4`);
+    const expectedFrames = Math.round(((clip.endTick - clip.startTick) * recordFps) / tickRate);
     const enc = encodeTake(ffmpeg, takeDir, clip, plan, clipMp4, encOpts);
     if (enc.ok) {
+      const partial = enc.frames < expectedFrames - Math.max(3, Math.round(expectedFrames * 0.02));
       log(
-        `encode ${clip.id}: ${enc.frames} frames (${enc.first}..${enc.last}) @${plan.recordFps}->${plan.outputFps || plan.recordFps}fps, audio=${enc.audio} -> ${clipMp4}`,
+        `encode ${clip.id}: ${enc.frames} frames (${enc.first}..${enc.last}) @${plan.recordFps}->${plan.outputFps || plan.recordFps}fps, audio=${enc.audio}` +
+          `${enc.gaps > 0 ? `, ${enc.gaps} missing frame(s) renumbered` : ''}${partial ? `, PARTIAL (expected ~${expectedFrames})` : ''} -> ${clipMp4}`,
       );
       encoded.push(clipMp4);
-      report.push({ id: clip.id, ok: true, frames: enc.frames, audio: enc.audio, target: clip.targetName });
+      report.push({
+        id: clip.id,
+        ok: true,
+        frames: enc.frames,
+        expectedFrames,
+        partial,
+        gaps: enc.gaps,
+        audio: enc.audio,
+        target: clip.targetName,
+      });
     } else {
       log(`encode ${clip.id}: SKIPPED (${enc.reason})`);
       report.push({ id: clip.id, ok: false, reason: enc.reason, target: clip.targetName });
@@ -869,7 +992,16 @@ async function main() {
   return 0;
 }
 
-export { detectSequence, encodeTake, concatClips, buildHlaeArgs, buildCs2CmdLine, collectTakeAudio };
+export {
+  detectSequence,
+  encodeTake,
+  concatClips,
+  buildHlaeArgs,
+  buildCs2CmdLine,
+  collectTakeAudio,
+  parseScriptDiagnostics,
+  trimFrozenFrames,
+};
 
 const invokedDirectly =
   process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();

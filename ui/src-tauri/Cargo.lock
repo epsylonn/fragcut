@@ -1017,13 +1017,14 @@ dependencies = [
 
 [[package]]
 name = "fragcut"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rfd",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

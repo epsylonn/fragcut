@@ -1,6 +1,6 @@
 [package]
 name = "fragcut"
-version = "0.1.0"
+version = "0.2.0"
 description = "FragCut desktop UI (Tauri)"
 license = "MIT"
 edition = "2021"
@@ -13,6 +13,9 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
 
 [profile.release]
 opt-level = "s"

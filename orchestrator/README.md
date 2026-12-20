@@ -19,7 +19,7 @@ The desktop UI lives in `../ui` and the demo parser / highlight planner in `../c
 
 | Component | Notes |
 |---|---|
-| Windows + CS2 (Steam) | `cs2.exe` is auto-detected in common Steam library paths, or pass `--cs2` / `FRAGCUT_CS2_EXE`. **Steam must be running and logged in** — CS2 started directly without Steam records nothing and exits; `render.mjs` aborts early when `steam.exe` is not running (`--no-steam-check` disables this). |
+| Windows + CS2 (Steam) | `cs2.exe` is auto-detected in common Steam library paths, or pass `--cs2` / `FRAGCUT_CS2_EXE`. **Steam must be running and logged in** — CS2 started directly without Steam records nothing and exits; `render.mjs` aborts early when `steam.exe` is not running (`--no-steam-check` disables this). It also aborts when a `cs2.exe` is already running, because the capture starts its own instance (`--allow-running-cs2` skips that check). |
 | Upstream HLAE | `HLAE.exe` + `x64\AfxHookSource2.dll`; pass `--hlae` / `FRAGCUT_HLAE_EXE` or put it on `PATH` |
 | FFmpeg | `ffmpeg` on `PATH`, or `--ffmpeg` / `FRAGCUT_FFMPEG_EXE` |
 | Node.js ≥ 18 | runs `render.mjs` (no npm dependencies) |
@@ -63,12 +63,12 @@ Planning flags (passed to `core plan` when rendering with `--demo`):
 | `--include-deaths` | off | Also create victim-POV clips for deaths (kind `death`; a death inside the victim's own kill highlight joins it as `mixed`) |
 | `--include-teamkills` | off | Include team kills |
 | `--min-kills <n>` | 0 | Keep only highlights with at least n kills |
-| `--sort timeline\|score` | timeline | `score` ranks multi-kills, headshots, no-scope, wallbang, through-smoke, blinded and airborne kills first, then truncates to `--max-clips` (best clip first) |
+| `--sort timeline\|score` | timeline | `score` ranks multi-kills, opening and trade kills, headshots, no-scope, wallbang, through-smoke, blinded and airborne kills first, then truncates to `--max-clips` (best clip first) |
 
 Other flags: `--plan-only`, `--plan <plan.json>`, `--work <dir>`, `--format tga|bmp`,
 `--crf <n>`, `--preset <name>`, `--no-audio`, `--no-trueview`, `--timeout <s>`,
-`--hlae-arg <arg>` / `--cs2-arg <arg>` (repeatable), `--no-steam-check`, `--keep`, `--debug-tick`,
-`--dry-run`, `--help`.
+`--hlae-arg <arg>` / `--cs2-arg <arg>` (repeatable), `--no-steam-check`, `--allow-running-cs2`,
+`--keep`, `--debug-tick`, `--dry-run`, `--help`.
 
 Exit code is non-zero on error; progress goes to stderr, `--dry-run` JSON goes to stdout.
 
@@ -82,8 +82,12 @@ Runs the whole chain offline: synthetic 3-clip plan (tick-locked `recordFps: 64`
 `generateHlaeScript` → `test/mock-hlae.mjs` (a fake `mirv` object that executes the generated script,
 writes real 64×36 TGA frames and a synthetic `audio.wav` per take) → `encodeTake` → `concatClips` →
 `out.mp4`, plus checks for the launcher argument builders, the setup commands, the 5 s seek lead,
-`detectSequence` (padded/unpadded), the 64→60 fps resample, the AAC audio stream and the duration.
-`--keep` keeps the temp dir.
+`detectSequence` (padded/unpadded), the 64→60 fps resample, the AAC audio stream, audio/video length
+matching and the duration. The mock can also inject faults (5th argument: `{"pauseAtTick": ...}`
+pauses the demo once, `{"stallAtTick": ...}` freezes it): the selftest checks that a paused demo is
+resumed (`demo_resume`, logged once), that a stalled demo is detected, the script quits and
+`parseScriptDiagnostics` / `trimFrozenFrames` drop the frozen frames, and that a take with a missing
+frame number is compacted (`compactSequence`) and still encodes. `--keep` keeps the temp dir.
 
 ## What each step does
 
@@ -108,7 +112,11 @@ writes real 64×36 TGA frames and a synthetic `audio.wav` per take) → `encodeT
      one of its parts, otherwise it becomes a standalone victim-POV clip `[death - pre, death + post]`
      (a death during a skipped pause is standalone).
    - Each event has a score (kill 10, headshot +4, no-scope +5, wallbang +3, through smoke +2,
-     blinded +2, airborne +2, victim airborne +1; death 2; multi-kill bonus +20 per extra kill).
+     blinded +2, airborne +2, victim airborne +1; death 2; multi-kill bonus +20 per extra kill;
+     opening kill +3, trade kill +2). Opening = the first non-team kill of the round; trade =
+     the kill avenged a teammate's death (both are flags on the kill, `opening` / `trade`, and
+     the first kill of each round gets the opening bonus even when the round's first kill was a
+     team kill, which does not take the slot).
    - Every clip carries the per-kill breakdown (`kills[]`: opponent, weapon, headshot / no-scope /
      wallbang / through-smoke / blinded / airborne flags), the target's side (`targetSide`) and
      match metadata (`scoreCt`, `scoreT`, `rounds`, `durationSeconds`, `matchDate`), which the UI
@@ -140,6 +148,12 @@ writes real 64×36 TGA frames and a synthetic `audio.wav` per take) → `encodeT
      `spec_mode <specMode>`; keeps re-checking the spectated player via `getObserverTargetHandle()`
    - `recording`: at `startTick` → `mirv_streams record take <clipId>` + `mirv_streams record start`;
      at `endTick` → `mirv_streams record end`; then next clip
+   - pause / stall: when `mirv.isDemoPaused()` is true the script sends `demo_resume` (first
+     frame and then every 30 frames while paused, logged once); when the demo tick has not
+     advanced for `stallLimitFrames` frames the script logs
+     `[fragcut] clip <id>: stalled at tick <t> frozen=<n>`, ends the take, logs `finished: demo
+     stalled` and quits. `render.mjs` reads that line from the console log after the run
+     (`parseScriptDiagnostics`) and trims the frozen tail of that take (`trimFrozenFrames`).
    - after the last clip → `quit`
 
    **Why the capture is tick-locked (`host_framerate 64`, not 60):** CS2's demo is 64 ticks/s.
@@ -174,11 +188,16 @@ writes real 64×36 TGA frames and a synthetic `audio.wav` per take) → `encodeT
    disables audio entirely.)
 
 5. **Encode** — for every clip, the frames in `<work>\takes\<clipId>\` are detected
-   (padded or unpadded sequence numbers, `tga`/`bmp`) and encoded with
+   (padded or unpadded sequence numbers, `tga`/`bmp`; a take with missing numbers is compacted
+   into `takes\<clipId>\_seq` first, hard-linked when possible) and encoded with
    `ffmpeg -framerate <recordFps> -start_number <first> -i <pattern> [-i audio.wav]
    [-vf fps=<outputFps>] -map 0:v:0 -map 1:a:0 -c:a aac -b:a 192k -ar 48000
-   -c:v libx264 -preset <preset> -crf <crf> -pix_fmt yuv420p -movflags +faststart`.
-   Missing takes are skipped with a warning; `<work>\render-report.json` records what happened.
+   -af apad=whole_dur=<D> -t <D> -c:v libx264 -preset <preset> -crf <crf> -pix_fmt yuv420p
+   -movflags +faststart`, where `D = round(frames × outputFps / recordFps) / outputFps` is the
+   exact output video length, so the audio never runs past the video (the `fps` filter emits
+   `round(N × outputFps / recordFps)` frames). Missing takes are skipped with a warning; a take
+   much shorter than its tick range is reported as PARTIAL. `takes/` and `encoded/` are wiped
+   at the start of every run and `<work>\render-report.json` records what happened.
 
 6. **Concat** — FFmpeg concat demuxer with `-c copy` into `--out` (single clip is copied directly).
    The work directory is removed afterwards unless `--keep` is passed.
@@ -201,7 +220,7 @@ writes real 64×36 TGA frames and a synthetic `audio.wav` per take) → `encodeT
 
 ```jsonc
 {
-  "version": 1, "generator": "fragcut-core 0.1.0",
+  "version": 1, "generator": "fragcut-core 0.2.0",
   "demoPath": "...", "demoName": "...", "mapName": "de_mirage",
   "tickRate": 64, "durationTicks": 123456,
   "recordFps": 64,          // capture fps, locked to tickRate (one frame per tick)
@@ -222,7 +241,8 @@ writes real 64×36 TGA frames and a synthetic `audio.wav` per take) → `encodeT
     "kills": [{
       "kind": "kill", "tick": 1100, "opponent": "a", "weapon": "AK-47",
       "headshot": true, "noScope": false, "wallbang": false, "throughSmoke": false,
-      "blinded": false, "airborne": false, "penetrated": 0
+      "blinded": false, "airborne": false, "penetrated": 0,
+      "opening": false, "trade": true
     }]
   }]
 }
@@ -286,7 +306,7 @@ FFmpeg essentials; SHA-256 checked) into `tools/` (git-ignored).
 [--node <exe>] [--ffmpeg <exe>]` then assembles the standalone product in `dist/fragcut/`
 (UI exe, core exe, orchestrator scripts, bundled `runtime/node.exe`, upstream HLAE under
 `tools/hlae/`, FFmpeg under `tools/ffmpeg/`, `README.txt`, `THIRD-PARTY-NOTICES.txt`), and with
-`--zip` also `dist/fragcut-0.1.0-win64.zip`. The UI finds the bundled tools relative to its own
+`--zip` also `dist/fragcut-0.2.0-win64.zip`. The UI finds the bundled tools relative to its own
 exe, so the folder can be moved or unzipped anywhere; only Steam + CS2 stay external.
 
 ## Licenses

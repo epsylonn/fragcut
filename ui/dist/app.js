@@ -27,7 +27,8 @@
   };
 
   var state = {
-    detected: { replaysDir: '', outDir: '', home: '' },
+    detected: { replaysDir: '', outDir: '', home: '', steamId: '' },
+    myName: '',            // target name of the local Steam user in the open demo
     plan: null,
     highlights: [],        // grouped view of plan.clips (one entry per highlight)
     demoPath: '',
@@ -161,6 +162,7 @@
     state.detected.replaysDir = t.replaysDir || '';
     state.detected.outDir = t.outDir || '';
     state.detected.home = t.home || '';
+    state.detected.steamId = t.steamId || '';
     // Saved tool paths belong to the tree the settings were saved from; if the
     // app now runs from a different tree (e.g. a dist build), re-detect.
     var moved = !!(state.detected.home && settings.home.toLowerCase() !== state.detected.home.toLowerCase());
@@ -424,14 +426,22 @@
       state.demoPath = plan.demoPath || path;
       settings.lastDemo = state.demoPath;
       if (!same) {
-        state.selected = defaultSelection(state.highlights);
+        // The local Steam user is the default player filter, so opening your
+        // own match starts on your highlights (the dropdown switches to all).
+        state.myName = '';
+        if (state.detected.steamId) {
+          var mine = state.highlights.find(function (h) { return h.targetSteamId && h.targetSteamId === state.detected.steamId; });
+          if (mine) state.myName = mine.targetName;
+        }
         state.filter.q = '';
         $('search').value = '';
-        state.filter.player = '';
+        state.filter.player = state.myName;
+        state.selected = defaultSelection(visibleHighlights());
       }
       saveSettings();
       renderMatchStrip();
       renderPlayerFilter();
+      renderPlayerStats();
       renderList();
       showView('picker');
       updateSelectionUi();
@@ -458,6 +468,28 @@
 
   // ------------------------------------------------------------------ picker rendering
 
+  // Text a highlight can be found by: player, victims, weapons, round number
+  // and the tags shown on the row (multi-kill, headshot, opening, trade, ...).
+  function searchHaystack(h) {
+    var parts = [h.targetName || '', (h.victimNames || []).join(' '), (h.weapons || []).join(' '), h.reason || ''];
+    if (h.roundNumber) parts.push('r' + h.roundNumber, 'round ' + h.roundNumber);
+    var kc = h.killCount || 0;
+    if (kc >= 5) parts.push('ace 5k');
+    else if (kc >= 2) parts.push('multi-kill multi ' + kc + 'k');
+    else if (kc === 1) parts.push('single');
+    (h.kills || []).forEach(function (k) {
+      if (k.opening) parts.push('opening first');
+      if (k.trade) parts.push('trade');
+      if (k.headshot) parts.push('hs headshot');
+      if (k.noScope) parts.push('noscope no-scope');
+      if (k.wallbang) parts.push('wallbang');
+      if (k.throughSmoke) parts.push('smoke');
+      if (k.blinded) parts.push('blind blinded');
+      if (k.airborne) parts.push('air airborne');
+    });
+    return parts.join(' ').toLowerCase();
+  }
+
   function visibleHighlights() {
     if (!state.plan) return [];
     var q = state.filter.q.trim().toLowerCase();
@@ -465,8 +497,7 @@
     var list = state.highlights.filter(function (h) {
       if (player && h.targetName !== player) return false;
       if (!q) return true;
-      var hay = [h.targetName || '', (h.victimNames || []).join(' '), (h.weapons || []).join(' '), h.reason || ''].join(' ').toLowerCase();
-      return hay.indexOf(q) >= 0;
+      return searchHaystack(h).indexOf(q) >= 0;
     });
     list.sort(settings.sort === 'timeline' ? byTimeline : byScore);
     return list;
@@ -511,11 +542,38 @@
     order.forEach(function (name) {
       var o = document.createElement('option');
       o.value = name;
-      o.textContent = name + ' (' + counts[name] + ')';
+      o.textContent = name + ' (' + counts[name] + ')' + (state.myName && name === state.myName ? ' · you' : '');
       sel.appendChild(o);
     });
     if (state.filter.player && !counts[state.filter.player]) state.filter.player = '';
     sel.value = state.filter.player;
+  }
+
+  // Multi-kill tally of the filtered player, in the game's own units
+  // (2K / 3K / 4K / ACE), shown next to the player filter.
+  function renderPlayerStats() {
+    var box = $('playerStats');
+    var player = state.filter.player;
+    if (!player || !state.plan) { box.hidden = true; box.textContent = ''; return; }
+    var c = { ace: 0, k4: 0, k3: 0, k2: 0, k1: 0 };
+    state.highlights.forEach(function (h) {
+      if (h.targetName !== player) return;
+      var k = h.killCount || 0;
+      if (k >= 5) c.ace++;
+      else if (k === 4) c.k4++;
+      else if (k === 3) c.k3++;
+      else if (k === 2) c.k2++;
+      else if (k === 1) c.k1++;
+    });
+    var parts = [];
+    if (c.ace) parts.push('ACE ×' + c.ace);
+    if (c.k4) parts.push('4K ×' + c.k4);
+    if (c.k3) parts.push('3K ×' + c.k3);
+    if (c.k2) parts.push('2K ×' + c.k2);
+    if (c.k1) parts.push('1K ×' + c.k1);
+    box.textContent = parts.join(' · ');
+    box.title = player + ' in this match' + (state.myName && player === state.myName ? ' (you)' : '') + ': ' + (parts.length ? parts.join(', ') : 'no kills');
+    box.hidden = parts.length === 0;
   }
 
   function highlightTooltip(h, plan) {
@@ -524,6 +582,8 @@
     lines.push(h.id + ' · ' + (h.roundNumber ? 'Round ' + h.roundNumber + ' · ' : '') + formatClock((h.focusTick || 0) / tr) + ' · ' + (h.targetName || 'Unknown') + (h.targetSide ? ' (' + h.targetSide + ')' : ''));
     (h.kills || []).forEach(function (k) {
       var fl = [];
+      if (k.opening) fl.push('opening kill');
+      if (k.trade) fl.push('trade kill');
       if (k.headshot) fl.push('headshot');
       if (k.noScope) fl.push('no-scope');
       if (k.wallbang) fl.push('wallbang');
@@ -561,9 +621,11 @@
     var kills = Array.isArray(h.kills) ? h.kills : [];
     var killCount = 0;
     var deathCount = 0;
-    var flags = { hs: false, ns: false, wb: false, sm: false, bl: false, air: false };
+    var flags = { hs: false, ns: false, wb: false, sm: false, bl: false, air: false, op: false, tr: false };
     kills.forEach(function (k) {
       if (k.kind === 'death') deathCount++; else killCount++;
+      if (k.opening) flags.op = true;
+      if (k.trade) flags.tr = true;
       if (k.headshot) flags.hs = true;
       if (k.noScope) flags.ns = true;
       if (k.wallbang) flags.wb = true;
@@ -579,6 +641,8 @@
 
     var tags = el('span', 'tags');
     if (killCount >= 2) tags.appendChild(el('span', 'tag mk', killCount >= 5 ? 'ACE' : killCount + 'K'));
+    if (flags.op) tags.appendChild(el('span', 'tag', 'Opening'));
+    if (flags.tr) tags.appendChild(el('span', 'tag', 'Trade'));
     if (killCount > 0 && deathCount > 0) tags.appendChild(el('span', 'tag mix', 'Kill + death'));
     else if (killCount === 0 && deathCount > 0) tags.appendChild(el('span', 'tag death', 'Death'));
     if (flags.hs) tags.appendChild(el('span', 'tag hs', 'HS'));
@@ -824,6 +888,7 @@
   function handleLogLine(line) {
     var cls = '';
     if (/error|FAILED|SKIPPED|not found|missing tools|timeout/i.test(line)) cls = 'err';
+    else if (/stalled|PARTIAL/.test(line)) cls = 'warn';
     else if (/^\[render\] output:/.test(line)) cls = 'ok';
     if (cls === 'err') state.lastErrLine = line;
     logLine(line, cls);
@@ -1103,7 +1168,30 @@
     });
 
     $('search').addEventListener('input', function () { state.filter.q = $('search').value; renderList(); });
-    $('playerFilter').addEventListener('change', function () { state.filter.player = $('playerFilter').value; renderList(); });
+    $('search').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        $('search').value = '';
+        state.filter.q = '';
+        renderList();
+        $('search').blur();
+      }
+    });
+    $('playerFilter').addEventListener('change', function () {
+      state.filter.player = $('playerFilter').value;
+      renderPlayerStats();
+      renderList();
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      var t = ev.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (!$('viewPicker').hidden && !document.querySelector('dialog[open]')) {
+        ev.preventDefault();
+        $('search').focus();
+        $('search').select();
+      }
+    });
     $('sortSeg').addEventListener('click', function (ev) {
       var b = ev.target.closest('button[data-sort]');
       if (!b) return;
@@ -1164,6 +1252,34 @@
     $('logBtn').addEventListener('click', toggleLog);
     $('closeLog').addEventListener('click', closeLog);
     $('clearLog').addEventListener('click', function () { $('log').textContent = ''; });
+    $('copyLog').addEventListener('click', function () {
+      var text = $('log').textContent || '';
+      var btn = $('copyLog');
+      function done(ok) {
+        btn.textContent = ok ? 'Copied' : 'Copy failed';
+        setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+      }
+      function fallback() {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          done(ok);
+        } catch (e) { done(false); }
+      }
+      // navigator.clipboard triggers a native permission prompt in WebView2,
+      // so the desktop bridge writes the clipboard directly.
+      if (invoke) {
+        invoke('copy_text', { text: text }).then(function () { done(true); }, function () { done(false); });
+      } else {
+        fallback();
+      }
+    });
     $('toolsBtn').addEventListener('click', openSetup);
 
     document.querySelectorAll('[data-tool]').forEach(function (inp) {

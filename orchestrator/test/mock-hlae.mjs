@@ -3,17 +3,25 @@
 // against a fake `mirv` object (no CS2, no HLAE). Writes real (tiny) TGA frames
 // for every recorded frame so the FFmpeg encode/concat steps can be tested.
 //
-// Usage: node mock-hlae.mjs <plan.json> <fragcut_render.js> <takesDir> <outLog.json>
+// Usage: node mock-hlae.mjs <plan.json> <fragcut_render.js> <takesDir> <outLog.json> [scenario.json]
+//
+// Optional scenario (fault injection):
+//   {"pauseAtTick": 700, "pauseFrames": 0}  CS2 pauses the demo when the tick
+//                                           reaches pauseAtTick (only the
+//                                           script's demo_resume lifts it)
+//   {"stallAtTick": 2600}                   demo tick freezes at stallAtTick
+//                                           (not paused: playback is stuck)
 
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-const [planFile, scriptFile, takesDir, outLog] = process.argv.slice(2);
+const [planFile, scriptFile, takesDir, outLog, scenarioArg] = process.argv.slice(2);
 if (!planFile || !scriptFile || !takesDir || !outLog) {
-  process.stderr.write('usage: mock-hlae.mjs <plan.json> <script.js> <takesDir> <outLog.json>\n');
+  process.stderr.write('usage: mock-hlae.mjs <plan.json> <script.js> <takesDir> <outLog.json> [scenario.json]\n');
   process.exit(2);
 }
+const scenario = scenarioArg ? JSON.parse(fs.readFileSync(scenarioArg, 'utf8')) : {};
 
 const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
 const tickRate = plan.tickRate || 64;
@@ -43,6 +51,9 @@ const state = {
   skipDelay: 0,
   startMovieWav: true, // HLAE default
   quit: false,
+  paused: false,
+  resumes: 0,
+  pauseTriggered: false,
   cmds: [],
   messages: [],
   takes: {},
@@ -121,10 +132,13 @@ const mirv = {
     } else if ((m = /^mirv_skip tick to\s+(\d+)/.exec(c))) {
       state.skipTo = Number(m[1]);
       state.skipDelay = 20; // simulate a slow seek
+    } else if (c === 'demo_resume') {
+      if (state.paused) state.resumes++;
+      state.paused = false;
     } else if (c === 'quit') state.quit = true;
   },
   isPlayingDemo: () => state.tick >= 0,
-  isDemoPaused: () => false,
+  isDemoPaused: () => state.paused,
   getDemoTick: () => state.tick,
   getDemoTime: () => state.tick / tickRate,
   getEntityFromIndex(i) {
@@ -191,6 +205,14 @@ for (let f = 0; f < MAX_FRAMES && !state.quit; f++) {
   if (state.tick < 0) state.tick = 0;
   if (state.skipTo !== null) {
     if (--state.skipDelay <= 0) { state.tick = state.skipTo; state.skipTo = null; }
+  } else if (state.paused) {
+    // frozen until the script sends demo_resume
+  } else if (scenario.stallAtTick !== undefined && state.tick >= scenario.stallAtTick) {
+    // playback stuck: tick never advances again (isDemoPaused stays false)
+  } else if (!state.pauseTriggered && scenario.pauseAtTick !== undefined && state.tick + dt >= scenario.pauseAtTick) {
+    state.pauseTriggered = true;
+    state.paused = true;
+    state.tick = scenario.pauseAtTick;
   } else {
     state.tick += dt;
   }
@@ -210,6 +232,7 @@ const summary = {
   frames: state.frame,
   finalTick: Math.round(state.tick),
   quit: state.quit,
+  resumes: state.resumes,
   takes: state.takes,
   messages: state.messages,
   cmdCount: state.cmds.length,

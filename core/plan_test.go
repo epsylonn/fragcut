@@ -131,9 +131,9 @@ func TestJumpCutSplitsHighlightIntoParts(t *testing.T) {
 		if c.TargetName != "alice" || c.RoundNumber != 1 || c.CameraMode != "pov" {
 			t.Errorf("clip %d target/round/camera = %q/%d/%q", i, c.TargetName, c.RoundNumber, c.CameraMode)
 		}
-		// 5 plain kills: 5*10 + 20*(5-1) = 130, carried by every part.
-		if c.Score != 130 {
-			t.Errorf("clip %d score = %d, want 130", i, c.Score)
+		// 5 plain kills: 5*10 + 20*(5-1) = 130, +3 opening kill (tick 2000) = 133, carried by every part.
+		if c.Score != 133 {
+			t.Errorf("clip %d score = %d, want 133", i, c.Score)
 		}
 	}
 	// Every kill appears exactly once across the parts.
@@ -168,8 +168,8 @@ func TestSkipDisabledKeepsHighlightContinuous(t *testing.T) {
 	if len(c.KillTicks) != 5 || len(c.Kills) != 5 {
 		t.Errorf("killTicks=%v kills=%d, want 5 kills", c.KillTicks, len(c.Kills))
 	}
-	if c.Score != 130 {
-		t.Errorf("score = %d, want 130", c.Score)
+	if c.Score != 133 {
+		t.Errorf("score = %d, want 133 (130 + 3 opening)", c.Score)
 	}
 }
 
@@ -265,11 +265,11 @@ func TestMinKillsMaxClipsAndSortWorkOnHighlights(t *testing.T) {
 	r2 := Round{Number: 2, StartTick: 21000, FreezeEndTick: 21500, EndTick: 40000, OfficialEndTick: 40000}
 	r3 := Round{Number: 3, StartTick: 41000, FreezeEndTick: 41500, EndTick: 60000, OfficialEndTick: 60000}
 	kills := []KillEvent{
-		// R1: alice 3 plain kills far apart -> 3 parts, score 3*10 + 2*20 = 70
+		// R1: alice 3 plain kills far apart -> 3 parts, score 3*10 + 2*20 + 3 opening = 73
 		mkKill(1, 3000, "alice", "carol", "AK-47"),
 		mkKill(1, 6000, "alice", "dave", "AK-47"),
 		mkKill(1, 9000, "alice", "erin", "AK-47"),
-		// R2: bob 1 kill -> score 10
+		// R2: bob 1 opening kill -> score 10 + 3 = 13
 		mkKill(2, 23000, "bob", "carol", "M4A4"),
 		// R3: dave 2 kills close together, both with every bonus flag -> 2 parts? no, 1 part
 	}
@@ -299,15 +299,15 @@ func TestMinKillsMaxClipsAndSortWorkOnHighlights(t *testing.T) {
 			t.Errorf("timeline clip %d = %q, want %q", i, got, w)
 		}
 	}
-	// killEventScore: 10+4+5+3+2+2+2+1 = 29 per kill; 2 kills -> 58 + 20 = 78.
-	if got := plan.Clips[4].Score; got != 78 {
-		t.Errorf("dave score = %d, want 78", got)
+	// killEventScore: 10+4+5+3+2+2+2+1 = 29 per kill; 2 kills -> 58 + 20 = 78, +3 opening = 81.
+	if got := plan.Clips[4].Score; got != 81 {
+		t.Errorf("dave score = %d, want 81", got)
 	}
-	if got := plan.Clips[0].Score; got != 70 {
-		t.Errorf("alice score = %d, want 70", got)
+	if got := plan.Clips[0].Score; got != 73 {
+		t.Errorf("alice score = %d, want 73", got)
 	}
-	if got := plan.Clips[3].Score; got != 10 {
-		t.Errorf("bob score = %d, want 10", got)
+	if got := plan.Clips[3].Score; got != 13 {
+		t.Errorf("bob score = %d, want 13", got)
 	}
 
 	// --max-clips 2 keeps 2 highlights = alice's 3 parts + bob's 1 part.
@@ -331,7 +331,7 @@ func TestMinKillsMaxClipsAndSortWorkOnHighlights(t *testing.T) {
 		}
 	}
 
-	// --sort score --max-clips 1 picks dave (78), keeping his part together.
+	// --sort score --max-clips 1 picks dave (81), keeping his part together.
 	opts = testOpts()
 	opts.Sort = "score"
 	opts.MaxClips = 1
@@ -340,7 +340,7 @@ func TestMinKillsMaxClipsAndSortWorkOnHighlights(t *testing.T) {
 		t.Errorf("sort score max 1: got %+v", plan.Clips)
 	}
 
-	// --sort score without a limit: dave (78), alice (70, 3 parts adjacent), bob (10).
+	// --sort score without a limit: dave (81), alice (73, 3 parts adjacent), bob (13).
 	opts = testOpts()
 	opts.Sort = "score"
 	plan = buildRenderPlan(res, opts)
@@ -401,9 +401,9 @@ func TestDeathsAttachToOwnPartOrStandalone(t *testing.T) {
 	if wantKinds := []string{"kill:2000", "kill:2100", "death:2150"}; !reflect.DeepEqual(kinds, wantKinds) {
 		t.Errorf("part 1 events = %v, want %v", kinds, wantKinds)
 	}
-	// Highlight score: 3 kills (30) + 2*20 multi-kill bonus + death (2) = 72.
-	if part1.Score != 72 || part1.Reason != "multi-kill" {
-		t.Errorf("alice score/reason = %d/%q, want 72/multi-kill", part1.Score, part1.Reason)
+	// Highlight score: 3 kills (30) + 3 opening (tick 2000) + 2*20 multi-kill bonus + death (2) = 75.
+	if part1.Score != 75 || part1.Reason != "multi-kill" {
+		t.Errorf("alice score/reason = %d/%q, want 75/multi-kill", part1.Score, part1.Reason)
 	}
 	// carol: 2 plain kills -> 10+10+20 = 40, multi-kill, both parts carry it.
 	if plan.Clips[5].Score != 40 || plan.Clips[5].Reason != "multi-kill" || plan.Clips[6].Score != 40 {
@@ -509,6 +509,68 @@ func TestWeaponMatches(t *testing.T) {
 	for _, c := range cases {
 		if got := weaponMatches(c.weapon, c.filters); got != c.want {
 			t.Errorf("weaponMatches(%q, %v) = %v, want %v", c.weapon, c.filters, got, c.want)
+		}
+	}
+}
+
+func TestOpeningAndTradeFlags(t *testing.T) {
+	r1 := Round{Number: 1, StartTick: 1000, FreezeEndTick: 1500, EndTick: 20000, OfficialEndTick: 20000}
+	r2 := Round{Number: 2, StartTick: 21000, FreezeEndTick: 21500, EndTick: 40000, OfficialEndTick: 40000}
+	// R1: dave team-kills erin first (included via IncludeTeamKill) - that must
+	// not take the opening slot; alice's kill at 2000 is the opening kill and
+	// bob's kill at 2150 is a trade kill (flagged by the parser).
+	tk := mkKill(1, 1900, "dave", "erin", "AK-47")
+	tk.IsTeamKill = true
+	trade := mkKill(1, 2150, "bob", "alice", "M4A4")
+	trade.IsTradeKill = true
+	kills := []KillEvent{
+		tk,
+		mkKill(1, 2000, "alice", "carol", "AK-47"),
+		trade,
+		// R2: carol's kill at 23000 is the opening kill of round 2.
+		mkKill(2, 23000, "carol", "dave", "Glock-18"),
+	}
+	opts := testOpts()
+	opts.IncludeTeamKill = true
+	opts.Sort = "score"
+	plan := buildRenderPlan(testResult(kills, r1, r2), opts)
+
+	byTarget := map[string]RenderClip{}
+	for _, c := range plan.Clips {
+		byTarget[c.TargetName] = c
+	}
+	// alice: opening kill = 10 + 3 = 13.
+	if c := byTarget["alice"]; c.Score != 13 || len(c.Kills) != 1 || !c.Kills[0].Opening || c.Kills[0].Trade {
+		t.Errorf("alice: score=%d kills=%+v, want 13 with opening flag", c.Score, c.Kills)
+	}
+	// bob: trade kill = 10 + 2 = 12.
+	if c := byTarget["bob"]; c.Score != 12 || len(c.Kills) != 1 || c.Kills[0].Opening || !c.Kills[0].Trade {
+		t.Errorf("bob: score=%d kills=%+v, want 12 with trade flag", c.Score, c.Kills)
+	}
+	// carol: round 2 opening kill = 13 (not a trade).
+	if c := byTarget["carol"]; c.Score != 13 || len(c.Kills) != 1 || !c.Kills[0].Opening || c.Kills[0].Trade {
+		t.Errorf("carol: score=%d kills=%+v, want 13 with opening flag", c.Score, c.Kills)
+	}
+	// dave: team kill, neither opening nor trade -> 10.
+	if c := byTarget["dave"]; c.Score != 10 || len(c.Kills) != 1 || c.Kills[0].Opening || c.Kills[0].Trade {
+		t.Errorf("dave: score=%d kills=%+v, want 10 without flags", c.Score, c.Kills)
+	}
+	// Score order: alice (13, earlier tick) and carol (13) first, then bob (12), dave (10).
+	var order []string
+	for _, c := range plan.Clips {
+		order = append(order, c.TargetName)
+	}
+	wantOrder := []string{"alice", "carol", "bob", "dave"}
+	if !reflect.DeepEqual(order, wantOrder) {
+		t.Errorf("score order = %v, want %v", order, wantOrder)
+	}
+
+	// Without team kills: the opening slot of round 1 still belongs to alice.
+	opts = testOpts()
+	plan = buildRenderPlan(testResult(kills, r1, r2), opts)
+	for _, c := range plan.Clips {
+		if c.TargetName == "alice" && (!c.Kills[0].Opening || c.Score != 13) {
+			t.Errorf("default opts alice: score=%d kills=%+v", c.Score, c.Kills)
 		}
 	}
 }

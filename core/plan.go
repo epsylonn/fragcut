@@ -94,6 +94,8 @@ type ClipKill struct {
 	Blinded      bool   `json:"blinded,omitempty"`
 	Airborne     bool   `json:"airborne,omitempty"`
 	Penetrated   int    `json:"penetrated,omitempty"`
+	Opening      bool   `json:"opening,omitempty"` // first kill of the round
+	Trade        bool   `json:"trade,omitempty"`   // avenged a teammate's death
 }
 
 type planOptions struct {
@@ -128,7 +130,7 @@ func cmdPlan(args []string) error {
 	includeDeaths := fs.Bool("include-deaths", false, "Also create victim-POV clips for deaths")
 	weapons := fs.String("weapons", "", "Only include events with these weapons: comma-separated names or categories (awp, sniper, rifle, pistol, smg, shotgun, lmg, knife, grenade, zeus, deagle, scout)")
 	minKills := fs.Int("min-kills", 0, "Only keep highlights with at least this many kills")
-	sortBy := fs.String("sort", "timeline", "Highlight selection/order: timeline (chronological) or score (best highlights first: multi-kills, headshots, no-scope, wallbang, smoke, blinded, airborne)")
+	sortBy := fs.String("sort", "timeline", "Highlight selection/order: timeline (chronological) or score (best highlights first: multi-kills, opening/trade kills, headshots, no-scope, wallbang, smoke, blinded, airborne)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -273,7 +275,16 @@ type planEvent struct {
 	blinded       bool
 	airborne      bool
 	penetrated    int
+	opening       bool
+	trade         bool
+	teamKill      bool
 }
+
+// Score bonuses that depend on the round context rather than on the kill itself.
+const (
+	openingKillBonus = 3
+	tradeKillBonus   = 2
+)
 
 func killEventScore(k KillEvent) int {
 	score := 10
@@ -393,6 +404,10 @@ func buildRenderPlan(res DemoParseResult, opts planOptions) RenderPlan {
 		if k.VictimSide != nil {
 			victimSide = *k.VictimSide
 		}
+		score := killEventScore(k)
+		if k.IsTradeKill {
+			score += tradeKillBonus
+		}
 		events = append(events, planEvent{
 			kind:          "kill",
 			tick:          k.Tick,
@@ -403,7 +418,7 @@ func buildRenderPlan(res DemoParseResult, opts planOptions) RenderPlan {
 			victim:        victim,
 			opponent:      victim,
 			weapon:        weapon,
-			score:         killEventScore(k),
+			score:         score,
 			headshot:      k.IsHeadshot,
 			noScope:       k.IsNoScope,
 			wallbang:      k.IsWallbang,
@@ -411,6 +426,8 @@ func buildRenderPlan(res DemoParseResult, opts planOptions) RenderPlan {
 			blinded:       k.IsKillerBlinded,
 			airborne:      k.IsKillerAirborne,
 			penetrated:    k.PenetratedObjects,
+			trade:         k.IsTradeKill && !k.IsTeamKill,
+			teamKill:      k.IsTeamKill,
 		})
 		if opts.IncludeDeaths && strings.TrimSpace(victim) != "" {
 			victimID := ""
@@ -439,6 +456,19 @@ func buildRenderPlan(res DemoParseResult, opts planOptions) RenderPlan {
 		}
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].tick < events[j].tick })
+
+	// The first (non-team) kill of each round is the opening kill. Team kills
+	// do not take the opening slot from the first real kill.
+	openingSeen := make(map[int]bool, len(rounds))
+	for i := range events {
+		ev := &events[i]
+		if ev.kind != "kill" || ev.teamKill || openingSeen[ev.round] {
+			continue
+		}
+		openingSeen[ev.round] = true
+		ev.opening = true
+		ev.score += openingKillBonus
+	}
 
 	// 2. Split the events into kills and deaths. Kills are grouped per target
 	//    (steam id when known, else lower-case name) and round, preserving
@@ -510,6 +540,8 @@ func buildRenderPlan(res DemoParseResult, opts planOptions) RenderPlan {
 			Blinded:      ev.blinded,
 			Airborne:     ev.airborne,
 			Penetrated:   ev.penetrated,
+			Opening:      ev.opening,
+			Trade:        ev.trade,
 		})
 		if ev.headshot {
 			clip.Headshots++

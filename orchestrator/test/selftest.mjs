@@ -15,7 +15,15 @@ import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { generateHlaeScript } from '../hlae-script.mjs';
-import { detectSequence, encodeTake, concatClips, buildHlaeArgs, buildCs2CmdLine } from '../render.mjs';
+import {
+  detectSequence,
+  encodeTake,
+  concatClips,
+  buildHlaeArgs,
+  buildCs2CmdLine,
+  parseScriptDiagnostics,
+  trimFrozenFrames,
+} from '../render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = path.join(HERE, 'mock-hlae.mjs');
@@ -131,6 +139,48 @@ try {
   check('log: recordStart takeFolder reported', (s.messages || []).some((m) => m.includes('recordStart takeFolder=') && m.includes('clip-0001')));
   check('log: script loaded + finished', (s.messages || []).some((m) => m.includes('script loaded')) && (s.messages || []).some((m) => m.includes('finished')));
 
+  // --- 3b. fault injection: paused demo is resumed mid-recording
+  {
+    const pauseScenario = path.join(tmp, 'scenario_pause.json');
+    fs.writeFileSync(pauseScenario, JSON.stringify({ pauseAtTick: 660 }));
+    const pauseTakes = path.join(tmp, 'takes_pause');
+    const pauseLog = path.join(tmp, 'mock_pause_log.json');
+    const rp = spawnSync(process.execPath, [MOCK, planFile, scriptFile, pauseTakes, pauseLog, pauseScenario], { encoding: 'utf8' });
+    check('pause: mock-hlae exits 0', rp.status === 0, (rp.stderr || '').trim().slice(0, 300));
+    const lp = JSON.parse(fs.readFileSync(pauseLog, 'utf8'));
+    const sp = lp.summary;
+    check('pause: script resumes the demo (demo_resume)', sp.resumes >= 1 && lp.cmds.includes('demo_resume'), `resumes=${sp.resumes}`);
+    check('pause: logged the resume once', (sp.messages || []).filter((m) => m.includes('demo paused - resuming')).length === 1);
+    check('pause: clip-0001 still complete', sp.quit === true && sp.takes['clip-0001'] >= exp1 - 3 && sp.takes['clip-0001'] <= exp1 + 3, `${sp.takes['clip-0001']} vs ~${exp1}`);
+    check('pause: all clips done', sp.takes['clip-0002'] >= exp2 - 3 && sp.takes['clip-0003'] >= exp3 - 3 && (sp.messages || []).some((m) => m.includes('finished: all clips done')));
+  }
+
+  // --- 3c. fault injection: stalled demo ends the take early instead of hanging
+  {
+    const stallScenario = path.join(tmp, 'scenario_stall.json');
+    fs.writeFileSync(stallScenario, JSON.stringify({ stallAtTick: 660 }));
+    const stallTakes = path.join(tmp, 'takes_stall');
+    const stallLog = path.join(tmp, 'mock_stall_log.json');
+    const rs = spawnSync(process.execPath, [MOCK, planFile, scriptFile, stallTakes, stallLog, stallScenario], { encoding: 'utf8' });
+    check('stall: mock-hlae exits 0', rs.status === 0, (rs.stderr || '').trim().slice(0, 300));
+    const ls = JSON.parse(fs.readFileSync(stallLog, 'utf8'));
+    const ss = ls.summary;
+    const stallMsg = (ss.messages || []).find((m) => m.includes('stalled at tick 660'));
+    check('stall: script detects the stall and quits', ss.quit === true && (ss.messages || []).some((m) => m.includes('finished: demo stalled')), stallMsg);
+    check('stall: recording ended once', ls.cmds.filter((c) => c === 'mirv_streams record end').length === 1);
+    const sd = parseScriptDiagnostics((ss.messages || []).join(''));
+    const st = sd.stalled['clip-0001'];
+    check('stall: diagnostic parsed (clip, tick, frozen frames)', !!st && st.tick === 660 && st.frozen >= 1800, JSON.stringify(st));
+    const before = detectSequence(path.join(stallTakes, 'clip-0001'));
+    const tr = st ? trimFrozenFrames(path.join(stallTakes, 'clip-0001'), st.frozen) : { removed: 0, kept: 0 };
+    const after = detectSequence(path.join(stallTakes, 'clip-0001'));
+    check(
+      'stall: frozen tail trimmed, good frames kept',
+      !!before && !!after && tr.removed > 0 && tr.kept >= 10 && tr.kept <= 40 && after.count === tr.kept && after.first === 1,
+      `before=${before && before.count} kept=${tr.kept}`,
+    );
+  }
+
   // --- 4. sequence detection variants (in-process)
   const unpadded = path.join(tmp, 'unpadded');
   fs.mkdirSync(unpadded);
@@ -157,15 +207,43 @@ try {
     const encDir = path.join(tmp, 'encoded');
     fs.mkdirSync(encDir);
     const files = [];
+    const ffprobe = path.join(path.dirname(ffmpeg), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+    const haveProbe = (ffmpeg.includes('/') || ffmpeg.includes('\\')) && fs.existsSync(ffprobe);
+    const streamDuration = (file, sel) => {
+      const r2 = spawnSync(ffprobe, ['-v', 'error', '-select_streams', sel, '-show_entries', 'stream=duration', '-of', 'csv=p=0', file], { encoding: 'utf8' });
+      return parseFloat((r2.stdout || '').trim());
+    };
     for (const clip of plan.clips) {
       const out = path.join(encDir, clip.id + '.mp4');
       const er = encodeTake(ffmpeg, path.join(takesDir, clip.id), clip, plan, out, { crf: 28, preset: 'ultrafast' });
       check(`encodeTake ${clip.id}`, er.ok && fs.existsSync(out) && fs.statSync(out).size > 500, er.ok ? `${er.frames} frames, audio=${er.audio}, ${fs.statSync(out).size} bytes` : er.reason);
       if (er.ok) {
         check(`encodeTake ${clip.id}: wav audio muxed`, er.audio === 'wav');
+        // The mock WAV is 1.0 s for every take; the muxed audio must be cut or
+        // padded to the video length so concatenated clips stay in sync.
+        if (haveProbe) {
+          const vd = streamDuration(out, 'v:0');
+          const ad = streamDuration(out, 'a:0');
+          check(`encodeTake ${clip.id}: audio length matches video`, Number.isFinite(vd) && Number.isFinite(ad) && Math.abs(vd - ad) < 0.05, `video=${vd}s audio=${ad}s`);
+        }
         files.push(out);
       }
     }
+    // Frame-number gap: delete one frame from a copy of a take; the encoder
+    // must renumber and use every remaining frame instead of stopping at the gap.
+    const gapTake = path.join(tmp, 'takes_gap');
+    fs.cpSync(path.join(takesDir, 'clip-0002'), gapTake, { recursive: true });
+    const gapSeqBefore = detectSequence(gapTake);
+    fs.rmSync(path.join(gapTake, gapSeqBefore.names[Math.floor(gapSeqBefore.count / 2)]));
+    const gapSeq = detectSequence(gapTake);
+    check('detectSequence: reports the missing frame number', gapSeq.gaps === 1 && gapSeq.count === gapSeqBefore.count - 1, `gaps=${gapSeq.gaps} count=${gapSeq.count}`);
+    const gapOut = path.join(encDir, 'clip-0002-gap.mp4');
+    const gr = encodeTake(ffmpeg, gapTake, plan.clips[1], plan, gapOut, { crf: 28, preset: 'ultrafast' });
+    check(
+      'encodeTake: encodes across a frame-number gap',
+      gr.ok && gr.frames === gapSeq.count && gr.gaps === 1 && fs.existsSync(gapOut) && fs.statSync(gapOut).size > 500,
+      gr.ok ? `${gr.frames} frames, gaps=${gr.gaps}` : gr.reason,
+    );
     const final = path.join(tmp, 'out.mp4');
     concatClips(ffmpeg, files, final, encDir);
     const size = fs.existsSync(final) ? fs.statSync(final).size : 0;

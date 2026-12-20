@@ -29,7 +29,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // <repo> (the git repository root)
 const PARENT = path.dirname(HERE);
 const IS_WIN = process.platform === 'win32';
@@ -70,7 +70,20 @@ function run(cmd, args, opts = {}) {
   return { ok: r.status === 0, status: r.status, out: ((r.stdout || '') + (r.stderr || '')).trim() };
 }
 
-function rmrf(p) { fs.rmSync(p, { recursive: true, force: true }); }
+function rmrf(p) {
+  let st;
+  try { st = fs.lstatSync(p); } catch (e) { return; }
+  if (!st.isDirectory()) {
+    try { fs.rmSync(p, { force: true }); } catch (e) { /* locked file: leave it */ }
+    return;
+  }
+  try { fs.rmSync(p, { recursive: true, force: true }); return; } catch (e) {
+    if (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES') throw e;
+  }
+  // Something (an open Explorer window, a virus scanner) holds the directory
+  // itself; empty it instead so the rebuild can write into the same path.
+  for (const name of fs.readdirSync(p)) rmrf(path.join(p, name));
+}
 function copyFile(src, dst) {
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   fs.copyFileSync(src, dst);
@@ -236,11 +249,15 @@ Quick start
    as a highlight.
 4. Pick the highlights you want:
      - click a row to tick / untick it;
-     - search by player, victim or weapon, or filter by player;
-     - sort the list "Best first" (multi-kills, headshots, no-scopes, wallbangs
-       first) or "Timeline";
+     - the player list starts on your own Steam account ("... you") when it is
+       in the demo; the tally next to it shows your 2K/3K/4K/ACE count;
+     - search (press / to jump there) by player, victim, weapon, round ("r4",
+       "round 4") or tag: ace, 3k, multi, hs, no-scope, wallbang, smoke, blind,
+       air, opening, trade; or filter by player;
+     - sort the list "Best first" (multi-kills, opening and trade kills,
+       headshots, no-scopes, wallbangs first) or "Timeline";
      - use Quick pick: Top 5 / Top 10 / Top 20, All shown, Clear.
-   The 8 best highlights are ticked by default.
+   The 8 best highlights of the current player filter are ticked by default.
 5. On the right choose where to save, the resolution, frame rate (30/60/120),
    the clip order in the video, game audio and TrueView. Then click
    "Render N highlights".
@@ -313,6 +330,8 @@ the highlights you want) and pass it back with --plan to render exactly those.
 Troubleshooting
 ---------------
 - "Steam is not running": start Steam and log in first.
+- "Counter-Strike 2 is already running": close CS2 first - the capture starts
+  its own instance, which cannot run next to the one you already have open.
 - "NETWORK_DISCONNECT_REPLAY_INCOMPATIBLE": the demo was recorded by an older
   CS2 version than the one installed; use a newer demo.
 - No highlights listed: the demo may contain no kills, or deaths/team kills
@@ -361,8 +380,8 @@ It bundles the following unmodified upstream open-source components:
 
 5. UI runtime libraries (statically linked into fragcut.exe):
    Tauri 2, tao, wry, WebView2 loader (MIT/Apache-2.0), rfd (MIT),
-   serde (MIT/Apache-2.0). The window is rendered by the Microsoft Edge
-   WebView2 runtime installed on the system.
+   serde (MIT/Apache-2.0), windows-sys (MIT/Apache-2.0). The window is
+   rendered by the Microsoft Edge WebView2 runtime installed on the system.
 
 Counter-Strike 2 and Steam are property of Valve Corporation; this tool only
 starts the installed game through HLAE. It does not modify game files.

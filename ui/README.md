@@ -29,12 +29,17 @@ ui/
    with round, game time, victims, weapons, headshots, wallbangs, no-scopes, etc.
 3. **Pick highlights.** The picker shows the match strip (map, score, rounds, duration) and a
    row per highlight:
-   - search box (player, victim, weapon, reason), player filter, sort by *Score* or *Timeline*;
+   - player filter (starts on the local Steam account, marked *· you*, when it appears in the
+     demo; the tally next to it shows that player's ACE/4K/3K/2K/1K count), search box (player,
+     victim, weapon, round, tags such as `ace`, `3k`, `hs`, `opening`, `trade`, `wallbang`; press
+     `/` to focus, `Esc` clears), sort by *Score* or *Timeline*;
+   - row tags: multi-kill count / `ACE`, `Opening` (first kill of the round), `Trade` (avenged a
+     teammate), `HS`, `No-scope`, `Wallbang`, `Smoke`, `Blind`, `Air`, `Kill + death` / `Death`;
    - quick picks: *Top 5*, *Top 10*, *Top 20*, *All*, *None* (Top N = best score among the
      rows currently shown, so search/filter + quick pick narrows to e.g. "my AWP kills");
    - tick/untick any row; the sidebar shows the count and total video length.
-   The top 8 highlights by score are pre-selected; a re-analysis keeps your selection if the
-   highlight list did not change.
+   The top 8 highlights of the current player filter are pre-selected; a re-analysis keeps your
+   selection if the highlight list did not change.
    A highlight is one player's kills in one round (the game's 2K/3K/4K/ACE unit). When two kills
    of a highlight are far apart, the pause between them is cut out automatically: the video plays
    the post-roll after one kill and jumps straight to the pre-roll before the next. Such a row
@@ -57,11 +62,12 @@ Settings (tool paths, detection options, render options, last demo) are remember
 
 | Command | Purpose |
 |---|---|
-| `detect_tools` | Finds `node.exe`, `core/fragcut-core.exe`, `orchestrator/render.mjs`, upstream `HLAE.exe`, `cs2.exe` (env vars `FRAGCUT_*_EXE` + common Steam paths), `ffmpeg.exe`, the CS2 replays folder and `%USERPROFILE%\Videos`. |
+| `detect_tools` | Finds `node.exe`, `core/fragcut-core.exe`, `orchestrator/render.mjs`, upstream `HLAE.exe`, `cs2.exe` (env vars `FRAGCUT_*_EXE` + common Steam paths), `ffmpeg.exe`, the CS2 replays folder, `%USERPROFILE%\Videos` and `steamId` (SteamID64 of the logged-in Steam account, from the Steam registry `ActiveUser` or `loginusers.vdf`; empty when unknown). |
 | `pick_file` | Native open/save dialog (`rfd`). |
 | `analyze_demo` | Runs `<core> plan --demo <dem> --max-clips 0 --pre-seconds .. --post-seconds .. --skip-gap-seconds .. --fps 60 --width 1920 --height 1080 --spec-mode 2 [--include-deaths] [--include-teamkills]` (async) and returns the plan JSON. |
 | `start_render` | Validates the plan's demo path and tool files, writes the chosen plan to `%TEMP%\fragcut\render-plan.json`, spawns `node render.mjs --plan <plan> --out <mp4> ...` (`CREATE_NO_WINDOW`), emits `render-log` per output line and `render-done` on exit. One run at a time. |
 | `cancel_render` | `taskkill /PID <node pid> /T /F` (kills HLAE/CS2 children too). |
+| `copy_text` | Puts text on the Windows clipboard (the log drawer's *Copy* button); done in Rust because `navigator.clipboard` pops up a native WebView2 permission dialog. |
 | `is_running` | Lets the UI re-attach after a reload. |
 | `open_path` | Reveals the output file in Explorer. |
 | `open_file` | Opens the output video with the default player. |
@@ -102,7 +108,7 @@ No `tauri-cli` / npm is needed (`withGlobalTauri: true` exposes `window.__TAURI_
 
 `node ..\build-dist.mjs --zip` packages the exe as `dist\fragcut\fragcut.exe` together with
 everything it needs (`core\fragcut-core.exe`, `orchestrator\`, `tools\hlae\`, `runtime\node.exe`,
-`tools\ffmpeg\`, README, third-party notices) and zips it to `dist\fragcut-0.1.0-win64.zip`.
+`tools\ffmpeg\`, README, third-party notices) and zips it to `dist\fragcut-0.2.0-win64.zip`.
 `detect_tools` looks next to the exe first:
 
 | Tool | Search order |
@@ -119,8 +125,9 @@ elsewhere), re-detects the tool paths instead of keeping stale ones.
 
 ## Verification
 
-- `cargo build --release` succeeds with the MSVC toolchain (tauri 2, `rfd` 0.15); output
-  `src-tauri\target\release\fragcut.exe` (~6.5 MB).
+- `cargo build --release` succeeds with the MSVC toolchain (tauri 2, `rfd` 0.15, `windows-sys`
+  0.59); output `src-tauri\target\release\fragcut.exe` (~6.5 MB). `cargo test --release` covers
+  the ActiveUser → SteamID64 conversion and the `loginusers.vdf` parser.
 - Driven through the WebView2 DevTools protocol (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9226`,
   helper `test\ui_cdp_fragcut.mjs` (analyze / render / eval), screenshot helper
   `test\ui_cdp_shot.mjs`).
@@ -148,4 +155,11 @@ elsewhere), re-detects the tool paths instead of keeping stale ones.
   ordinary clip in `clips[]` and goes through the unchanged per-clip record -> encode -> concat
   path (orchestrator selftest passes; dry-run on the 4K plan produced 3 takes and a script with
   all 3 clips). The user rendered with this build and confirmed the jump cuts work.
+- 0.2.0 picker on the 29-round demo: the player filter opens on `NightOwl (16) · you` with
+  the tally `4K ×1 · 3K ×3 · 2K ×8 · 1K ×4` (matches the account's match stats), 16 rows shown
+  and the 8 best of them ticked (01:33 of video); rows show `Opening` (2) and `Trade` (7) tags
+  next to `4K`/`HS`/`Smoke`/`Blind`; search over all players: `awp` 18, `opening` 29, `trade` 26,
+  `r4` 4 rows; `/` focuses the search box and `Esc` clears it back to 135 rows; another player's
+  filter shows `2K ×5 · 1K ×13`; *Copy* in the log drawer writes the log to the clipboard through
+  the Rust command (no WebView2 permission prompt).
 - Screenshots reviewed: empty state, picker, detection dialog, tools dialog, log drawer.

@@ -98,7 +98,7 @@
       <div class="picker-bar">
         <div class="search-wrap">
           <svg class="search-ico" aria-hidden="true"><use href="#i-search"/></svg>
-          <input id="search" class="input" type="search" placeholder="Search player, victim, weapon" autocomplete="off" spellcheck="false" aria-label="Search highlights">
+          <input id="search" class="input" type="search" placeholder="Search player, weapon, round, tag" title="Press / to jump here, Esc to clear" autocomplete="off" spellcheck="false" aria-label="Search highlights">
         </div>
         <select id="playerFilter" class="select" title="Filter by player" aria-label="Filter by player"></select>
         <div class="seg" id="sortSeg" role="group" aria-label="Sort highlights">
@@ -118,6 +118,7 @@
         <button class="chip-btn" data-qp="all" type="button">All shown</button>
         <button class="chip-btn" data-qp="none" type="button">Clear</button>
         <div class="quick-spacer"></div>
+        <span class="player-stats" id="playerStats" hidden></span>
         <span class="shown-count" id="shownCount"></span>
       </div>
 
@@ -232,6 +233,7 @@
   <div class="log-head">
     <span class="eyebrow">Render log</span>
     <div class="log-spacer"></div>
+    <button class="btn ghost sm" id="copyLog" type="button" title="Copy the log to the clipboard">Copy</button>
     <button class="btn ghost sm" id="clearLog" type="button">Clear</button>
     <button class="btn ghost sm" id="closeLog" type="button">Close</button>
   </div>

@@ -94,6 +94,11 @@ if (mode === 'analyze') {
       renderBtn: q('#renderBtn').textContent + (q('#renderBtn').disabled ? ' [disabled]' : ''),
       outPath: q('#outPath').value,
       players: q('#playerFilter').options.length,
+      player: q('#playerFilter').value,
+      playerLabel: q('#playerFilter').selectedOptions.length ? q('#playerFilter').selectedOptions[0].textContent : '',
+      stats: q('#playerStats').hidden ? null : q('#playerStats').textContent,
+      openingTags: Array.prototype.filter.call(document.querySelectorAll('#clipList .tag'), function (e) { return e.textContent === 'Opening'; }).length,
+      tradeTags: Array.prototype.filter.call(document.querySelectorAll('#clipList .tag'), function (e) { return e.textContent === 'Trade'; }).length,
       firstRow: rows.length ? rows[0].getAttribute('data-id') : null,
       firstRowText: rows.length ? rows[0].innerText.replace(/\\s+/g, ' ').slice(0, 140) : null,
       cutRows: document.querySelectorAll('#clipList .clip-cut').length,
@@ -107,16 +112,36 @@ if (mode === 'analyze') {
   await cdp.shot(shotFile);
 
   // --- interaction checks ---
-  // 1. search
+  // 1. search (over all players, so clear the default "you" filter first)
   const searchRes = await cdp.evaluate(`(function(){
+    var p = document.getElementById('playerFilter');
+    p.value = ''; p.dispatchEvent(new Event('change', { bubbles: true }));
     var s = document.getElementById('search');
-    s.value = 'awp'; s.dispatchEvent(new Event('input', { bubbles: true }));
-    var n = document.querySelectorAll('#clipList .clip').length;
-    var shown = document.getElementById('shownCount').textContent;
+    var out = {};
+    ['awp', 'opening', 'r4', 'trade'].forEach(function (q) {
+      s.value = q; s.dispatchEvent(new Event('input', { bubbles: true }));
+      out[q] = document.querySelectorAll('#clipList .clip').length;
+    });
     s.value = ''; s.dispatchEvent(new Event('input', { bubbles: true }));
-    return { awpRows: n, shownText: shown };
+    out.shownText = document.getElementById('shownCount').textContent;
+    out.statsHidden = document.getElementById('playerStats').hidden;
+    return out;
   })()`);
-  console.log('search "awp":', JSON.stringify(searchRes));
+  console.log('search:', JSON.stringify(searchRes));
+
+  // 1b. keyboard: "/" focuses search, Esc clears and leaves it
+  const keyRes = await cdp.evaluate(`(function(){
+    document.body.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+    var focused = document.activeElement && document.activeElement.id;
+    var s = document.getElementById('search');
+    s.value = 'ace'; s.dispatchEvent(new Event('input', { bubbles: true }));
+    var before = document.querySelectorAll('#clipList .clip').length;
+    s.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    var after = document.querySelectorAll('#clipList .clip').length;
+    return { focused: focused, beforeEsc: before, afterEsc: after, value: s.value };
+  })()`);
+  console.log('keys:', JSON.stringify(keyRes));
 
   // 2. player filter
   const playerRes = await cdp.evaluate(`(function(){
@@ -125,8 +150,9 @@ if (mode === 'analyze') {
     p.value = name; p.dispatchEvent(new Event('change', { bubbles: true }));
     var n = document.querySelectorAll('#clipList .clip').length;
     var shown = document.getElementById('shownCount').textContent;
+    var stats = document.getElementById('playerStats').hidden ? null : document.getElementById('playerStats').textContent;
     p.value = ''; p.dispatchEvent(new Event('change', { bubbles: true }));
-    return { player: name, rows: n, shownText: shown };
+    return { player: name, rows: n, shownText: shown, stats: stats };
   })()`);
   console.log('player filter:', JSON.stringify(playerRes));
 

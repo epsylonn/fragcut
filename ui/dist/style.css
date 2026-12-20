@@ -426,6 +426,7 @@ body {
 .chip-btn:hover:not(:disabled) { background: var(--bg-2); color: var(--text); border-color: #4A4439; }
 .chip-btn:disabled { opacity: 0.4; cursor: default; }
 .shown-count { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.player-stats { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
 
 .clip-list {
   flex: 1;
@@ -494,7 +495,7 @@ body {
 .side-badge.none { background: transparent; }
 
 .clip-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.clip-line1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.clip-line1 { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .clip-player {
   font-size: 13.5px;
   font-weight: 650;
@@ -689,6 +690,7 @@ dialog.dlg::backdrop { background: rgba(8, 7, 6, 0.68); }
   word-break: break-all;
 }
 .log .err { color: var(--danger); }
+.log .warn { color: var(--gold); }
 .log .ok { color: var(--ok); }
 .log .sys { color: var(--text-3); }
 

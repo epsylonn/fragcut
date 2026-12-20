@@ -114,6 +114,7 @@ const SCRIPT_TEMPLATE = `"use strict";
         recStartTick: 0,
         lastTick: -1,
         stallFrames: 0,
+        resumeFrames: 0,
         specCheck: 0,
         done: false
     };
@@ -228,6 +229,29 @@ const SCRIPT_TEMPLATE = `"use strict";
             return;
         }
 
+        // A paused demo never advances the tick (CS2 pauses demo playback on
+        // focus loss or user input): resume it instead of waiting forever.
+        var paused = false;
+        try { paused = mirv.isDemoPaused(); } catch (e2) { }
+        if (paused) {
+            state.resumeFrames = (state.resumeFrames || 0) + 1;
+            if (state.resumeFrames === 1) log('demo paused - resuming (' + state.phase + ')');
+            if (state.resumeFrames === 1 || state.resumeFrames % 30 === 0) exec('demo_resume');
+        } else {
+            state.resumeFrames = 0;
+        }
+
+        // The demo tick has not moved for stallLimitFrames frames although
+        // playback is running (and a pause was resumed): the game is stuck.
+        // End the take cleanly and quit so the takes recorded so far are
+        // encoded instead of waiting for the orchestrator timeout.
+        if (state.stallFrames >= CFG.stallLimitFrames) {
+            var stuck = state.clip < clips.length ? clips[state.clip] : null;
+            log('clip ' + (stuck ? stuck.id : '?') + ': stalled at tick ' + tick + ' frozen=' + state.stallFrames + ' phase=' + state.phase);
+            finish('demo stalled');
+            return;
+        }
+
         // Diagnostic: one console line per rendered frame while arming/recording
         // (used to measure how many demo ticks each recorded frame advances).
         if (CFG.debugTick && (state.phase === 'arm' || state.phase === 'recording')) {
@@ -280,7 +304,6 @@ const SCRIPT_TEMPLATE = `"use strict";
                     state.seekIssuedFor = -1;
                 }
             }
-            if (mirv.isDemoPaused()) exec('demo_resume');
             return;
         }
 
