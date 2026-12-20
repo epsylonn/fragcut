@@ -6,7 +6,7 @@ player's real aim instead of the spectator camera).
 
 Windows 10/11 x64 · free and open source (MIT) · no account, no telemetry, no watermark.
 
-<!-- Add a screenshot here, e.g. ![FragCut highlight picker](docs/picker.png) -->
+![FragCut highlight picker: a Mirage match with the player's best highlights ticked, ready to render](docs/picker.png)
 
 ## What it does
 
@@ -45,6 +45,8 @@ Windows 10/11 x64 · free and open source (MIT) · no account, no telemetry, no 
   shown, including a warning when the game stops producing frames.
 - **Optional:** victim-POV death highlights and team kills (Detection dialog).
 - **Command line:** the UI only wraps the Node orchestrator, which can be used directly.
+
+![Highlight detection dialog: pre-roll, post-roll, skip pauses over, victim-POV deaths and team kills](docs/detection.png)
 
 ## Download and run
 
@@ -137,6 +139,7 @@ ui/              Tauri v2 desktop app
   tools/           icon generator (make-icon.ps1)
 build-dist.mjs   builds core + UI, assembles dist/fragcut/ and the release zip
 fetch-tools.mjs  downloads the pinned upstream tools (HLAE, Node.js, FFmpeg) into tools/
+docs/            README screenshots
 .github/         CI workflow (tests + builds on windows-latest)
 ```
 
@@ -190,6 +193,27 @@ node orchestrator/test/selftest.mjs
 - The UI helpers in `ui/test/` drive the running app through the WebView2 DevTools protocol
   (`ui_cdp_fragcut.mjs <port> analyze|ux|render|eval`, `ui_cdp_shot.mjs <port> <png>`); see
   `ui/README.md`. `ux` exercises the picker/search/selection behaviour without starting CS2.
+
+## Known limitations
+
+- **Windows 10/11 x64 only.** Recording relies on HLAE, which injects into `cs2.exe` on Windows.
+- **Needs a local CS2 install and a logged-in Steam.** FragCut starts your installed
+  Counter-Strike 2 through HLAE, so it cannot record on a machine without the game, and CS2
+  must be able to run there (GPU/driver).
+- **The demo must match the installed CS2 version.** CS2 itself rejects demos from older game
+  versions; FragCut cannot open them either.
+- **Recording is not headless.** CS2 opens in a window and fast-forwards through the clips
+  while frames are captured; the mp4 is built from tick-locked frames, not a screen recording.
+  Leave the game alone until the render finishes.
+- **One render at a time.** The demo and render options are locked while a render is running;
+  only one FragCut window can be open.
+- **Not code-signed.** Windows SmartScreen may warn on first run (*More info* → *Run anyway*),
+  and some antivirus products may ask about HLAE injecting into `cs2.exe`, as they do when
+  HLAE is used directly.
+- **Demo sources.** FragCut is tested with standard CS2 match demos (matchmaking / Premier).
+  Demos from third-party platforms are not specifically tested.
+- **FFmpeg is GPLv3.** The bundle ships it unmodified; redistributing the bundle means
+  complying with its license (see below).
 
 ## Third-party components
 
