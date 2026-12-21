@@ -23,6 +23,11 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+/// The UI is laid out for a 1360x900 viewport and shown at 70%: the window is
+/// 952x630 and WebView2 zooms the page to 0.7, so every element is 30% smaller
+/// while the layout stays identical.
+const UI_ZOOM: f64 = 0.7;
+
 #[derive(Default)]
 struct RenderState {
     child: Mutex<Option<Child>>,
@@ -1577,6 +1582,12 @@ fn main() {
     cleanup_update_dirs();
     tauri::Builder::default()
         .manage(RenderState::default())
+        .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_zoom(UI_ZOOM);
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             // Closing the window while a render is running would leave node and
             // cs2.exe behind; ask the UI first ("Cancel render & quit?").

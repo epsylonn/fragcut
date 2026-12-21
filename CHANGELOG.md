@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 - 2026-12-21
+
+- Everything is 30% smaller: the window opens at 952 x 630 and the whole UI is scaled to match.
+- "No highlights match" messages now show right under the toolbar instead of near the bottom of the window.
+
 ## 0.6.0 - 2026-12-21
 
 - Roomier UI: more spacing, larger text, 44 px controls, clearer keyboard focus and higher-contrast secondary text. Respects reduced-motion and increased-contrast preferences.

@@ -663,6 +663,8 @@ input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; marg
 .list-head span:nth-child(5) { text-align: right; }
 
 .clip-list { flex: 1; min-height: 0; overflow-y: auto; }
+/* An empty list must not take half the column and push the empty state down. */
+.clip-list:empty { display: none; }
 
 .clip {
   position: relative;
@@ -916,9 +918,9 @@ input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; marg
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--sp-4);
-  padding: var(--sp-8);
+  padding: var(--sp-10) var(--sp-8) var(--sp-8);
   text-align: center;
 }
 .empty-msg { max-width: 48ch; font-size: var(--fs-16); line-height: 1.55; color: var(--paper-2); }
