@@ -1,6 +1,6 @@
 {
   "productName": "FragCut",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "identifier": "app.fragcut.desktop",
   "build": {
     "frontendDist": "../dist"
@@ -11,8 +11,8 @@
       {
         "label": "main",
         "title": "FragCut",
-        "width": 1240,
-        "height": 800,
+        "width": 1360,
+        "height": 900,
         "minWidth": 980,
         "minHeight": 640,
         "center": true,

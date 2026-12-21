@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 - 2026-12-21
+
+- Roomier UI: more spacing, larger text, 44 px controls, clearer keyboard focus and higher-contrast secondary text. Respects reduced-motion and increased-contrast preferences.
+- Default window 1360 x 900, so the whole sidebar fits without scrolling.
+- Small windows (down to 980 x 640, both languages) wrap the toolbar cleanly and no longer cut off player names, tags or the demo name.
+- Setup dialog lays each tool out on one line; Detection dialog fits without scrolling.
+
 ## 0.5.0 - 2026-12-20
 
 - Redesigned UI: score-bug match header with a round timeline (click a round to filter to it), flat highlight list with clearer tags and jump-cut marks, retuned colours and type.
