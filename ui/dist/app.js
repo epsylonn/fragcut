@@ -762,6 +762,7 @@
       b.type = 'button';
       b.className = 'tape-seg' + (n ? ' has' : '');
       b.setAttribute('data-round', String(r));
+      b.textContent = r;
       b.setAttribute('aria-pressed', 'false');
       b.title = t('tooltip.round', { n: r }) + ': ' + (n ? tn(n, 'tape.count') : t('tape.none'));
       b.setAttribute('aria-label', b.title);

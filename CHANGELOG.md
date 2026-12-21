@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3 - 2026-12-21
+
+- UI overhaul: dropped the 80% WebView zoom (layout is now authored at the real 1088 x 720 window size), new empty state with a .DEM file icon over a sunset skyline, round tape is now a numbered pill row that wraps instead of bars, and the selection count moved into the sidebar foot under Video output.
+- README screenshots updated to the new layout (docs/picker-preview.png, docs/import-preview.png).
+
 ## 0.6.2 - 2026-12-21
 
 - UI scale set to 80% instead of 70%: the window opens at 1088 x 720.

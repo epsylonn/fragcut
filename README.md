@@ -8,7 +8,9 @@ no watermark, no telemetry.
 
 ![FragCut](docs/demo.gif)
 
-![Highlight picker](docs/picker.png)
+![Highlight picker](docs/picker-preview.png)
+
+![Import screen](docs/import-preview.png)
 
 ## Download
 

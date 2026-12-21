@@ -55,11 +55,19 @@
     <!-- ================= no demo yet ================= -->
     <div class="view center-view" id="viewEmpty">
       <div class="dropzone" id="dropzone">
-        <svg class="dz-mark" aria-hidden="true"><use href="#i-logo"/></svg>
-        <h1 data-i18n="empty.title">Drop a CS2 demo here</h1>
-        <p class="dz-text" data-i18n="empty.text">FragCut reads the match, lists every kill and multi-kill, and renders only the highlights you pick.</p>
+        <svg class="demo-file-icon" viewBox="0 0 80 80" aria-hidden="true">
+          <g stroke-width="2" stroke-linejoin="round">
+            <rect x="14" y="12" width="44" height="55" rx="5" transform="rotate(-14 36 40)" fill="#21242b" stroke="#575b64"/>
+            <path fill="#262931" stroke="#afb4be" d="M28 10h23l15 15v40q0 5-5 5H28q-5 0-5-5V15q0-5 5-5Z"/>
+            <path stroke="#afb4be" fill="none" d="M51 10v15h15"/>
+            <path fill="#ff7145" d="M39 29v15l12-7.5Z"/>
+          </g>
+          <text x="44" y="60" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="13" font-weight="bold">.DEM</text>
+        </svg>
+        <h1 data-i18n="empty.title">Open a CS2 demo</h1>
+        <p class="dz-text" data-i18n="empty.text">Drop a .dem file here to pick highlights from the match.</p>
         <div class="dz-actions">
-          <button class="btn primary lg" id="browseBtn" type="button" data-i18n="empty.browse">Browse for a demo…</button>
+          <button class="btn primary lg" id="browseBtn" type="button"><svg class="tb-ico" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="empty.browse">Choose file</span></button>
           <button class="btn ghost lg" id="reopenBtn" type="button" hidden></button>
         </div>
         <p class="hint mono" id="replaysHint" hidden></p>
@@ -167,23 +175,14 @@
   <aside class="sidebar">
     <div class="side-scroll">
       <section class="side-section">
-        <div class="eyebrow" data-i18n="side.selection">Selection</div>
-        <div class="sel-line">
-          <span class="sel-num" id="selCount">0</span>
-          <span class="sel-label" id="selLabel">highlights selected</span>
-        </div>
-        <div class="sel-sub" id="selSummary">Open a demo to get started.</div>
-      </section>
-
-      <section class="side-section">
-        <div class="eyebrow" data-i18n="side.output">Output</div>
+        <div class="output-title"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M6 3v14m8-14v14M2 8h4m8 0h4M2 12h4m8 0h4"/></svg><span data-i18n="side.output">Video output</span></div>
         <fieldset class="plain fields" id="outFields">
 
         <div>
           <label class="field-label" for="outPath" data-i18n="side.saveTo">Save video to</label>
           <div class="path-row">
             <input id="outPath" class="input mono" type="text" spellcheck="false" placeholder="…\highlights.mp4">
-            <button class="btn ghost sm" id="outBrowse" type="button" title="Choose where to save the video" data-i18n-title="side.browseTitle" data-i18n="side.browse">Browse…</button>
+            <button class="btn ghost sm" id="outBrowse" type="button" title="Choose where to save the video" data-i18n-title="side.browseTitle" data-i18n-aria="side.browseTitle"><svg class="tb-ico" aria-hidden="true"><use href="#i-folder"/></svg></button>
           </div>
         </div>
 
@@ -242,6 +241,14 @@
     </div>
 
     <div class="side-foot">
+      <div class="summary">
+        <div class="sel-line">
+          <span class="sel-num" id="selCount">0</span>
+          <span class="sel-label" id="selLabel">highlights selected</span>
+        </div>
+        <div class="sel-sub" id="selSummary">Open a demo to get started.</div>
+      </div>
+
       <button class="missing-note" id="missingNote" type="button" hidden></button>
 
       <div class="progress" id="progress" hidden>
