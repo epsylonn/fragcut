@@ -10,7 +10,7 @@ import (
 
 const (
 	programName = "fragcut-core"
-	version     = "0.6.1"
+	version     = "0.6.2"
 )
 
 func main() {

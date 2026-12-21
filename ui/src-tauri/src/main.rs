@@ -23,10 +23,10 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// The UI is laid out for a 1360x900 viewport and shown at 70%: the window is
-/// 952x630 and WebView2 zooms the page to 0.7, so every element is 30% smaller
+/// The UI is laid out for a 1360x900 viewport and shown at 80%: the window is
+/// 1088x720 and WebView2 zooms the page to 0.8, so every element is 20% smaller
 /// while the layout stays identical.
-const UI_ZOOM: f64 = 0.7;
+const UI_ZOOM: f64 = 0.8;
 
 #[derive(Default)]
 struct RenderState {
@@ -1675,6 +1675,12 @@ mod tests {
         assert!(!is_newer("1.2.9", "1.3.0"));
         assert!(!is_newer("garbage", "1.3.0"));
         assert!(!is_newer("1.4.0", "garbage"));
+        // Pre-1.0 numbering: 0.x releases are ordered the same way and 1.0.0 follows 0.9.x.
+        assert!(is_newer("v0.6.3", "0.6.2"));
+        assert!(is_newer("0.7.0", "0.6.9"));
+        assert!(is_newer("1.0.0", "0.9.9"));
+        assert!(!is_newer("0.6.2", "0.6.2"));
+        assert!(!is_newer("0.6.1", "0.6.2"));
     }
 
     #[test]

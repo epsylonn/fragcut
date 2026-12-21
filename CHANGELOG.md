@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2 - 2026-12-21
+
+- UI scale set to 80% instead of 70%: the window opens at 1088 x 720.
+- Version numbers renumbered to 0.x while the app is pre-1.0: 1.5.2 is now 0.6.2, and 1.0.0-1.5.1 map to 0.1.0-0.6.1. 1.0.0 will only be tagged when the app is complete.
+
 ## 0.6.1 - 2026-12-21
 
 - Everything is 30% smaller: the window opens at 952 x 630 and the whole UI is scaled to match.
